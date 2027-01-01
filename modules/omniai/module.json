@@ -1,22 +1,91 @@
 {
   "id": "omniai",
   "name": "OmniAi",
-  "version": "0.5.0",
-  "minCoreVersion": "0.1.0",
+  "version": "0.5.1",
+  "minCoreVersion": "0.1.1",
   "railLabel": "OmniAi",
   "glyph": "✦",
+  "icon": "icons/module.png",
   "accent": "#22d3ee",
   "description": "Più account dei servizi AI in un'unica schermata: Muse, Gemini, ChatGPT, Claude e altri gestori, ognuno col suo profilo isolato.",
-  "features": { "broadcast": true, "agentMigration": true, "customService": true, "unreadBadges": false },
+  "features": {
+    "broadcast": true,
+    "agentMigration": true,
+    "customService": true,
+    "unreadBadges": false
+  },
   "services": [
-    { "id": "muse", "name": "Muse.ai", "url": "https://muse.ai", "color": "#22d3ee", "icon": "icons/muse.png", "glyph": "M" },
-    { "id": "gemini", "name": "Gemini", "url": "https://gemini.google.com/app", "color": "#818cf8", "icon": "icons/gemini.png", "glyph": "G" },
-    { "id": "chatgpt", "name": "ChatGPT", "url": "https://chatgpt.com", "color": "#34d399", "icon": "icons/chatgpt.png", "glyph": "C" },
-    { "id": "claude", "name": "Claude", "url": "https://claude.ai", "color": "#fb923c", "icon": "icons/claude.png", "glyph": "C" },
-    { "id": "perplexity", "name": "Perplexity", "url": "https://www.perplexity.ai", "color": "#2dd4bf", "icon": "icons/perplexity.png", "glyph": "P" },
-    { "id": "grok", "name": "Grok", "url": "https://grok.com", "color": "#e2e8f0", "icon": "icons/grok.png", "glyph": "G" },
-    { "id": "midjourney", "name": "Midjourney", "url": "https://www.midjourney.com", "color": "#f472b6", "icon": "icons/midjourney.png", "glyph": "M" },
-    { "id": "elevenlabs", "name": "ElevenLabs", "url": "https://elevenlabs.io", "color": "#facc15", "icon": "icons/elevenlabs.png", "glyph": "E" },
-    { "id": "suno", "name": "Suno", "url": "https://suno.com", "color": "#f43f5e", "icon": "icons/suno.png", "glyph": "S" }
+    {
+      "id": "muse",
+      "name": "Muse.ai",
+      "url": "https://muse.ai",
+      "color": "#22d3ee",
+      "icon": "icons/muse.png",
+      "glyph": "M"
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "url": "https://gemini.google.com/app",
+      "color": "#818cf8",
+      "icon": "icons/gemini.png",
+      "glyph": "G"
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "url": "https://chatgpt.com",
+      "color": "#34d399",
+      "icon": "icons/chatgpt.png",
+      "glyph": "C"
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "url": "https://claude.ai",
+      "color": "#fb923c",
+      "icon": "icons/claude.png",
+      "glyph": "C"
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "url": "https://www.perplexity.ai",
+      "color": "#2dd4bf",
+      "icon": "icons/perplexity.png",
+      "glyph": "P"
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "url": "https://grok.com",
+      "color": "#e2e8f0",
+      "icon": "icons/grok.png",
+      "glyph": "G"
+    },
+    {
+      "id": "midjourney",
+      "name": "Midjourney",
+      "url": "https://www.midjourney.com",
+      "color": "#f472b6",
+      "icon": "icons/midjourney.png",
+      "glyph": "M"
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "url": "https://elevenlabs.io",
+      "color": "#facc15",
+      "icon": "icons/elevenlabs.png",
+      "glyph": "E"
+    },
+    {
+      "id": "suno",
+      "name": "Suno",
+      "url": "https://suno.com",
+      "color": "#f43f5e",
+      "icon": "icons/suno.png",
+      "glyph": "S"
+    }
   ]
 }
