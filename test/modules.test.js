@@ -235,3 +235,69 @@ test('checkForUpdate: download from foreign origin is refused', async () => {
   assert.strictEqual(status.state, 'error');
   assert.match(status.message, /origine non consentita/);
 });
+
+test('module icon: validated, packed, loaded as data URL', () => {
+  const { root, manager } = setup();
+  const def = moduleDef('omniai', '1.1.0', { icon: 'icons/module.png' });
+  const dir = path.join(root, 'src-icon');
+  fs.mkdirSync(path.join(dir, 'icons'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'module.json'), JSON.stringify(def, null, 2));
+  // 1x1 transparent PNG.
+  fs.writeFileSync(path.join(dir, 'icons', 'module.png'), Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    'base64'));
+  const out = path.join(root, 'out-icon');
+  const { manifest } = packModule({ moduleDir: dir, outDir: out, notes: 'icon' });
+  const zip = fs.readFileSync(path.join(out, manifest.asset));
+  assert.ok(readZip(zip).some((e) => e.name === 'icons/module.png'));
+  const installed = manager.installPackage('omniai', manifest, zip);
+  assert.strictEqual(installed.icon, 'icons/module.png');
+  assert.match(installed.iconDataUrl, /^data:image\/png;base64,/);
+  // Bad module icon paths are refused at validation time.
+  assert.throws(() => validateModuleDefinition(
+    moduleDef('omniai', '1.1.0', { icon: '../evil.png' })));
+  assert.throws(() => validateModuleDefinition(
+    moduleDef('omniai', '1.1.0', { icon: 'icons/module.svg' })));
+  assert.throws(() => validateModuleDefinition(
+    moduleDef('omniai', '1.1.0', { icon: 'payload.js' })));
+});
+
+test('no module downgrade: newer bundled supersedes older installed', async () => {
+  const { root, bundledDir, userModulesDir, manager } = setup();
+  const v11 = buildPackage(root, moduleDef('omnichat', '1.1.0'));
+  manager.installPackage('omnichat', v11.manifest, v11.zip);
+  assert.strictEqual(
+    manager.loadModules().find((m) => m.id === 'omnichat').version, '1.1.0');
+  // Simulate a core update shipping bundled module 1.2.0.
+  fs.writeFileSync(path.join(bundledDir, 'omnichat', 'module.json'),
+    JSON.stringify(moduleDef('omnichat', '1.2.0'), null, 2));
+  const active = manager.loadModules().find((m) => m.id === 'omnichat');
+  assert.strictEqual(active.version, '1.2.0');
+  assert.strictEqual(active.source, 'bundled');
+  // Installing the older package again is refused as a downgrade.
+  assert.throws(() => manager.installPackage('omnichat', v11.manifest, v11.zip),
+    /downgrade/);
+  // And an update check seeing only the older manifest says up-to-date.
+  const base = 'https://github.com/sciascillo/OmniChat/releases/download/v1.1.0/';
+  const fetchImpl = async (url) => {
+    if (url.includes('api.github.com')) {
+      return {
+        ok: true, status: 200,
+        json: async () => [{
+          assets: [
+            { name: 'omnibus-module-omnichat.json', browser_download_url: `${base}omnibus-module-omnichat.json` },
+            { name: v11.manifest.asset, browser_download_url: `${base}${v11.manifest.asset}` }
+          ]
+        }]
+      };
+    }
+    return {
+      ok: true, status: 200,
+      arrayBuffer: async () => Buffer.from(JSON.stringify(v11.manifest))
+    };
+  };
+  const checker = new ModuleManager(
+    { bundledDir, userModulesDir, coreVersion: '0.1.1', fetchImpl });
+  const status = await checker.checkForUpdate('omnichat');
+  assert.strictEqual(status.state, 'up-to-date');
+});
