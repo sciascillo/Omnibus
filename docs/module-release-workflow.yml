@@ -1,0 +1,83 @@
+# Template da copiare nelle repo modulo (OmniAi, OmniChat, Omnibook) come
+# .github/workflows/omnibus-module.yml
+#
+# Prerequisiti nella repo del modulo (una tantum):
+#   omnibus-module/module.json   <- copia di modules/<id>/ da Omnibus
+#   omnibus-module/icons/        <- eventuali icone dei servizi
+# Da lì in poi la definizione del modulo si modifica in omnibus-module/.
+#
+# Al tag v* (lo stesso che pubblica l'installer standalone) questo workflow
+# impacchetta il modulo dichiarativo e aggiunge alla release due asset con
+# nomi distinti, senza toccare il flusso installer esistente:
+#   omnibus-module-<id>-<versione>.zip
+#   omnibus-module-<id>.json        (manifesto con sha256)
+# Omnibus installato li trova, verifica l'hash e aggiorna solo quel modulo.
+#
+# Cambiare MODULE_ID in base alla repo: omniai | omnichat | omnibook.
+
+name: Publish Omnibus module package
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versione modulo (x.y.z), vuota = quella in module.json'
+        required: false
+      notes:
+        description: 'Note di rilascio del modulo'
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  MODULE_ID: omniai # <-- cambiare per repo: omniai | omnichat | omnibook
+
+jobs:
+  module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Pack script and validators live in the Omnibus repo (public).
+      - uses: actions/checkout@v4
+        with:
+          repository: sciascillo/Omnibus
+          path: .omnibus
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pack module
+        shell: bash
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          ARGS=(--module omnibus-module --out dist-module --notes "${{ inputs.notes }}")
+          if [ -n "$VERSION" ]; then ARGS+=(--version "$VERSION"); fi
+          node .omnibus/scripts/pack-module.js "${ARGS[@]}"
+          ls -la dist-module
+      - name: Upload module assets to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then
+            VERSION=$(node -p "require('./dist-module/omnibus-module-${MODULE_ID}.json').version")
+            TAG="module-v${VERSION}"
+          fi
+          # The standalone installer workflow may still be creating the
+          # release: create it if missing, then upload with --clobber.
+          # A module-only release (workflow_dispatch) is a prerelease so it
+          # never becomes "latest" and breaks the standalone auto-updater.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+              gh release create "$TAG" --title "$TAG" --notes "Pacchetto modulo Omnibus ${MODULE_ID}."
+            else
+              gh release create "$TAG" --prerelease --title "$TAG" --notes "Pacchetto modulo Omnibus ${MODULE_ID}."
+            fi
+          fi
+          gh release upload "$TAG" dist-module/* --clobber
