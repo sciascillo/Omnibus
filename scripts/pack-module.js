@@ -39,7 +39,10 @@ function packModule({ moduleDir, outDir, version, notes }) {
       entries.push({ name: `icons/${file}`, data: fs.readFileSync(path.join(iconsDir, file)) });
     }
   }
-  // Every icon referenced by a service must be in the package.
+  // The module icon and every service icon must be in the package.
+  if (def.icon && !entries.some((e) => e.name === def.icon)) {
+    throw new Error(`Icona modulo mancante: ${def.icon}`);
+  }
   for (const service of def.services) {
     if (service.icon && !entries.some((e) => e.name === service.icon)) {
       throw new Error(`Icona mancante per ${service.name}: ${service.icon}`);
