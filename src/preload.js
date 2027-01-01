@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('omnibus', {
   rollbackModule: (id) => ipcRenderer.invoke('modules:rollback', id),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   checkCoreUpdates: () => ipcRenderer.invoke('core-update:check'),
+  exportBackup: () => ipcRenderer.invoke('backup:export'),
+  importBackup: () => ipcRenderer.invoke('backup:import'),
   prepareSession: (partition) => ipcRenderer.invoke('session:prepare', partition),
   clearSession: (partition) => ipcRenderer.invoke('session:clear', partition),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
