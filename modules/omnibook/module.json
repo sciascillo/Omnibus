@@ -1,8 +1,8 @@
 {
   "id": "omnibook",
   "name": "Omnibook",
-  "version": "0.1.1",
-  "minCoreVersion": "0.1.1",
+  "version": "0.1.2",
+  "minCoreVersion": "0.2.0",
   "railLabel": "Omnibook",
   "glyph": "▤",
   "icon": "icons/module.png",
@@ -20,14 +20,16 @@
       "name": "Facebook",
       "url": "https://www.facebook.com/",
       "color": "#2f80ed",
-      "glyph": "▤"
+      "glyph": "▤",
+      "icon": "icons/facebook.png"
     },
     {
       "id": "messenger",
       "name": "Messenger",
       "url": "https://www.facebook.com/messages/",
       "color": "#9333ea",
-      "glyph": "✉"
+      "glyph": "✉",
+      "icon": "icons/messenger.png"
     }
   ]
 }
