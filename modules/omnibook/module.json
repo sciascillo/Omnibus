@@ -1,0 +1,15 @@
+{
+  "id": "omnibook",
+  "name": "Omnibook",
+  "version": "0.1.0",
+  "minCoreVersion": "0.1.0",
+  "railLabel": "Omnibook",
+  "glyph": "▤",
+  "accent": "#9333ea",
+  "description": "Più account Facebook e Messenger in un'unica schermata, liste indipendenti. Messenger è la vista messaggi ufficiale facebook.com/messages.",
+  "features": { "broadcast": false, "agentMigration": false, "customService": false, "unreadBadges": true },
+  "services": [
+    { "id": "facebook", "name": "Facebook", "url": "https://www.facebook.com/", "color": "#2f80ed", "glyph": "▤" },
+    { "id": "messenger", "name": "Messenger", "url": "https://www.facebook.com/messages/", "color": "#9333ea", "glyph": "✉" }
+  ]
+}
