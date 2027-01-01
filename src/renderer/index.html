@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'" />
+  <title>Omnibus</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <nav id="rail" aria-label="Moduli Omnibus">
+    <img id="rail-logo" src="../../assets/icon.png" alt="Omnibus" />
+    <div id="rail-modules-list"></div>
+    <div class="rail-spacer"></div>
+    <button id="rail-modules" class="rail-button" title="Moduli e impostazioni">
+      <span class="rail-glyph">▦</span>
+      <span class="rail-label">Moduli</span>
+    </button>
+    <div id="rail-version"></div>
+  </nav>
+
+  <section id="workspace">
+    <aside id="sidebar">
+      <div class="brand">
+        <div>
+          <div id="module-name" class="brand-name">Omnibus</div>
+          <div id="module-sub" class="brand-sub">Workspace multi-account</div>
+        </div>
+      </div>
+      <input id="search" type="search" placeholder="Cerca account…" />
+      <nav id="accounts"></nav>
+      <button id="add-account" class="primary">+ Aggiungi account</button>
+      <button id="open-migration" hidden>Migrazione agenti</button>
+      <div class="sidebar-foot">
+        Ogni account ha un profilo isolato e persistente.
+        Login solo nelle pagine ufficiali dei servizi, dentro i pannelli.
+      </div>
+    </aside>
+
+    <main id="stage">
+      <header id="topbar">
+        <div id="topbar-title"></div>
+        <div class="topbar-actions">
+          <div class="layout-switch" role="group" aria-label="Numero di pannelli">
+            <button data-layout="1" title="1 pannello">1</button>
+            <button data-layout="2" title="2 pannelli">2</button>
+            <button data-layout="4" title="4 pannelli">4</button>
+          </div>
+        </div>
+      </header>
+      <div id="matrix"></div>
+      <div id="broadcast" hidden>
+        <textarea id="broadcast-text" rows="2"
+          placeholder="Broadcast: scrivi un prompt e inseriscilo in tutti i pannelli AI visibili…"></textarea>
+        <label class="broadcast-enter"><input type="checkbox" id="broadcast-send" /> Premi Invio dopo</label>
+        <button id="broadcast-button" class="primary">Inserisci in tutti i pannelli</button>
+      </div>
+    </main>
+  </section>
+
+  <section id="modules-view" hidden>
+    <header class="modules-head">
+      <div>
+        <h1>Moduli e impostazioni</h1>
+        <p>Un solo installer, moduli aggiornabili separatamente dalle release GitHub
+           delle rispettive repo, senza reinstallare Omnibus e senza perdere le sessioni.</p>
+      </div>
+      <button id="check-all-modules" class="primary">Controlla aggiornamenti moduli</button>
+    </header>
+
+    <div id="module-cards"></div>
+
+    <div class="settings-card">
+      <h2>Core Omnibus</h2>
+      <p id="core-status">—</p>
+      <div class="settings-row">
+        <button id="check-core">Controlla aggiornamenti del core</button>
+        <label class="toggle">
+          <input type="checkbox" id="auto-module-updates" checked />
+          Controllo automatico aggiornamenti moduli (avvio + ogni 6 ore)
+        </label>
+      </div>
+      <p class="hint">I moduli sono dichiarativi (servizi, icone, colori): Omnibus non esegue
+         codice scaricato. Ogni pacchetto viene verificato con sha256 e, se non carica,
+         viene ripristinata automaticamente la versione precedente.</p>
+    </div>
+  </section>
+
+  <div id="pool" aria-hidden="true"></div>
+
+  <dialog id="account-dialog">
+    <form id="account-form" method="dialog">
+      <h2>Aggiungi account</h2>
+      <label>Servizio
+        <select id="field-service"></select>
+      </label>
+      <label>Nome account
+        <input id="field-label" required maxlength="60" />
+      </label>
+      <label>URL
+        <input id="field-url" required type="url" placeholder="https://…" />
+      </label>
+      <label>Colore
+        <input id="field-color" type="color" value="#22d3ee" />
+      </label>
+      <p class="hint">Verrà creato un profilo isolato: il login avviene nella pagina
+         ufficiale del servizio, dentro il pannello. Omnibus non vede la tua password.</p>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate>Annulla</button>
+        <button value="save" class="primary">Aggiungi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="migration-dialog">
+    <h2>Migrazione agenti</h2>
+    <p class="hint">Importa la scheda di un agente (testo, .md, .txt, character card .json,
+       SOUL.md) e crea un pannello sul servizio scelto con il prompt di migrazione pronto da incollare.</p>
+    <label>Nome agente <input id="agent-name" maxlength="60" /></label>
+    <label>Servizio di destinazione <select id="agent-service"></select></label>
+    <label>Istruzioni e personalità <textarea id="agent-instructions" rows="6"></textarea></label>
+    <label>Memoria e contesto <textarea id="agent-memory" rows="3"></textarea></label>
+    <div class="dialog-actions wrap">
+      <label class="file-button">Importa scheda… <input id="agent-file" type="file" accept=".md,.txt,.json" hidden /></label>
+      <button id="agent-copy-prompt" type="button">Copia prompt</button>
+      <button id="agent-create" type="button" class="primary">Crea pannello agente</button>
+      <button id="migration-close" type="button">Chiudi</button>
+    </div>
+    <div id="agent-list"></div>
+    <div class="dialog-actions wrap">
+      <button id="workspace-export" type="button">Esporta workspace Omnibus (JSON)</button>
+      <label class="file-button">Importa workspace… <input id="workspace-file" type="file" accept=".json" hidden /></label>
+    </div>
+    <p id="migration-status" class="hint"></p>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
