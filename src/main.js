@@ -8,17 +8,26 @@ const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const path = require('path');
 const { ModuleManager, MODULE_SOURCES } = require('./core/modules');
-const { buildIdentity, applyIdentityHeaders } = require('./core/identity');
+const {
+  buildIdentity, applyIdentityHeadersForUrl, userAgentForUrl,
+  attachIdentitySwitching, isGoogleAuthCookie, cookieRemovalUrl
+} = require('./core/identity');
 const { mergeSubframePermissionsPolicy } = require('./core/passkey-guard');
 const backup = require('./core/backup');
 
-/* Clean Chrome identity for every guest panel/popup: no app/Electron UA
-   tokens, coherent Sec-CH-UA hints. WhatsApp Web blocks panels that still
-   identify as Electron with an "update Chrome" wall. */
+/* Host-targeted identity for guest panels/popups. Default: clean Chrome
+   identity (no app/Electron UA tokens, coherent Sec-CH-UA hints) because
+   WhatsApp Web blocks panels that identify as Electron. Exception:
+   Google sign-in hosts (accounts.google.com / accounts.youtube.com /
+   regional accounts.google.*) reject the clean Chrome claim and accept
+   the original Electron user agent, so only they get it back, untouched.
+   Capture that original UA before overriding the fallback. */
+const electronUserAgent = app.userAgentFallback;
 const identity = buildIdentity({
   chromeVersion: process.versions.chrome,
   platform: process.platform
 });
+const identities = { cleanUserAgent: identity.userAgent, electronUserAgent };
 app.userAgentFallback = identity.userAgent;
 const GUEST_PRELOAD = path.join(__dirname, 'guest-preload.js');
 
@@ -45,9 +54,17 @@ function readSettings() {
     const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     return {
       autoModuleUpdates: parsed.autoModuleUpdates !== false,
-      lastBackupAt: typeof parsed.lastBackupAt === 'string' ? parsed.lastBackupAt : null
+      lastBackupAt: typeof parsed.lastBackupAt === 'string' ? parsed.lastBackupAt : null,
+      // Partitions whose rejected-Google-sign-in cookies were already
+      // cleared once (0.2.1 migration, see prepareSession).
+      googleAuthResetPartitions: Array.isArray(parsed.googleAuthResetPartitions)
+        ? [...new Set(parsed.googleAuthResetPartitions.filter(
+            (p) => typeof p === 'string' && PARTITION_RE.test(p)))]
+        : []
     };
-  } catch { return { autoModuleUpdates: true, lastBackupAt: null }; }
+  } catch {
+    return { autoModuleUpdates: true, lastBackupAt: null, googleAuthResetPartitions: [] };
+  }
 }
 function writeSettings(settings) {
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
@@ -99,13 +116,38 @@ function setupDownloads(ses) {
   });
 }
 const ALLOWED_PERMISSIONS = ['media', 'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen'];
-const preparedSessions = new Set();
+const preparedSessions = new Map(); // partition -> Promise<boolean>
+/* One-time (0.2.1) removal of cookies left by a rejected Google sign-in
+   attempt, so the account does not stay stuck on /v3/signin/rejected.
+   Only cookies on Google sign-in hosts are removed; service sessions
+   (ChatGPT, Gemini, WhatsApp, ...) and broader .google.com cookies stay.
+   Serialized so concurrent account preparations cannot race settings. */
+let googleAuthResetChain = Promise.resolve();
+function resetGoogleAuthCookiesOnce(partition, ses) {
+  googleAuthResetChain = googleAuthResetChain.then(async () => {
+    const settings = readSettings();
+    if (settings.googleAuthResetPartitions.includes(partition)) return;
+    const cookies = await ses.cookies.get({});
+    for (const cookie of cookies.filter(isGoogleAuthCookie)) {
+      await ses.cookies.remove(cookieRemovalUrl(cookie), cookie.name);
+    }
+    settings.googleAuthResetPartitions.push(partition);
+    writeSettings(settings);
+  }).catch((error) => {
+    // Not marked done: retried on next launch. Navigation still proceeds.
+    console.error('Google sign-in cookie reset failed:', error);
+  });
+  return googleAuthResetChain;
+}
 function prepareSession(partition) {
-  if (typeof partition !== 'string' || !PARTITION_RE.test(partition)) return false;
-  if (preparedSessions.has(partition)) return true;
-  preparedSessions.add(partition);
+  if (typeof partition !== 'string' || !PARTITION_RE.test(partition)) {
+    return Promise.resolve(false);
+  }
+  if (preparedSessions.has(partition)) return preparedSessions.get(partition);
   const ses = session.fromPartition(partition);
   setupDownloads(ses);
+  // Session default is the clean identity; Google sign-in hosts are
+  // switched per request (headers) and per panel/popup (navigator UA).
   ses.setUserAgent(identity.userAgent);
   // Passkey guard in every frame of this account session (panels + OAuth
   // popups share it): blocks automatic conditional-mediation prompts.
@@ -115,7 +157,13 @@ function prepareSession(partition) {
     console.error('Passkey guard registration failed:', error);
   }
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
-    callback({ requestHeaders: applyIdentityHeaders(details.requestHeaders, identity) });
+    // Host-targeted: Google sign-in hosts get the original Electron UA
+    // with client hints untouched (also on the first request of an OAuth
+    // server redirect); every other host gets the clean Chrome identity.
+    callback({
+      requestHeaders: applyIdentityHeadersForUrl(
+        details.requestHeaders, details.url, identity, electronUserAgent)
+    });
   });
   // WebAuthn off inside iframes (automatic passkey prompts from embedded
   // account frames); top-level explicit passkey clicks still work.
@@ -131,7 +179,11 @@ function prepareSession(partition) {
   });
   ses.setPermissionRequestHandler((_c, permission, callback) => callback(ALLOWED_PERMISSIONS.includes(permission)));
   ses.setPermissionCheckHandler((_c, permission) => ALLOWED_PERMISSIONS.includes(permission));
-  return true;
+  // Renderer awaits this before the panel's first navigation, so the
+  // cookie reset lands before any new Google sign-in attempt.
+  const ready = resetGoogleAuthCookiesOnce(partition, ses).then(() => true);
+  preparedSessions.set(partition, ready);
+  return ready;
 }
 
 function createWindow() {
@@ -245,38 +297,51 @@ function showContextMenu(contents, params) {
   Menu.buildFromTemplate(template).popup({ window: BrowserWindow.fromWebContents(contents) || undefined });
 }
 
+/* Login/OAuth popups share the account session, so the login lands in
+   the right isolated profile. They get the same host-targeted identity
+   switching as panels, including popups opened from popups. */
+function openGuestPopup(url, ses) {
+  const popup = new BrowserWindow({
+    width: 560,
+    height: 720,
+    autoHideMenuBar: true,
+    backgroundColor: '#080e14',
+    webPreferences: {
+      session: ses,
+      preload: GUEST_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  popup.removeMenu();
+  popup.webContents.setUserAgent(userAgentForUrl(url, identities));
+  attachIdentitySwitching(popup.webContents, identities);
+  popup.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
+    if (isHttpUrl(nextUrl)) openGuestPopup(nextUrl, ses);
+    return { action: 'deny' };
+  });
+  popup.loadURL(url);
+  return popup;
+}
+
 app.on('web-contents-created', (_event, contents) => {
   contents.on('context-menu', (_e, params) => showContextMenu(contents, params));
-  // Harden every guest panel before it attaches/navigates: clean identity,
-  // passkey-guard preload, no Node in the guest, session prepared in time
-  // for the very first request.
+  // Harden every guest panel before it attaches/navigates: host-targeted
+  // identity, passkey-guard preload, no Node in the guest, session
+  // prepared in time for the very first request.
   contents.on('will-attach-webview', (_e, webPreferences, params) => {
     webPreferences.preload = GUEST_PRELOAD;
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     if (params && typeof params.partition === 'string') prepareSession(params.partition);
-    if (params) params.useragent = identity.userAgent;
+    if (params) params.useragent = userAgentForUrl(params.src, identities);
   });
   if (contents.getType() !== 'webview') return;
-  // Login/OAuth popups share the account session, so the login lands in
-  // the right isolated profile.
+  // navigator.userAgent follows the main-frame host: Electron UA on
+  // Google sign-in pages, clean Chrome UA back on the service.
+  attachIdentitySwitching(contents, identities);
   contents.setWindowOpenHandler(({ url }) => {
-    if (isHttpUrl(url)) {
-      const popup = new BrowserWindow({
-        width: 560,
-        height: 720,
-        autoHideMenuBar: true,
-        backgroundColor: '#080e14',
-        webPreferences: {
-          session: contents.session,
-          preload: GUEST_PRELOAD,
-          contextIsolation: true,
-          nodeIntegration: false
-        }
-      });
-      popup.removeMenu();
-      popup.loadURL(url);
-    }
+    if (isHttpUrl(url)) openGuestPopup(url, contents.session);
     return { action: 'deny' };
   });
 });
@@ -401,7 +466,7 @@ ipcMain.handle('downloads:show-item', (_e, filePath) => {
 // --- Backup export/import (accounts + login sessions in one zip) ---
 async function flushAllSessions() {
   try { await session.defaultSession.flushStorageData(); } catch { /* best effort */ }
-  for (const partition of preparedSessions) {
+  for (const partition of preparedSessions.keys()) {
     try { await session.fromPartition(partition).flushStorageData(); } catch { /* best effort */ }
   }
 }
