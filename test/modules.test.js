@@ -301,3 +301,38 @@ test('no module downgrade: newer bundled supersedes older installed', async () =
   const status = await checker.checkForUpdate('omnichat');
   assert.strictEqual(status.state, 'up-to-date');
 });
+
+test('bundled OmniChat/Omnibook services carry official icons in package', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omnibus-icons-'));
+  const manager = new ModuleManager({
+    bundledDir: path.join(__dirname, '..', 'modules'),
+    userModulesDir: path.join(root, 'user-modules'),
+    coreVersion: '0.1.2'
+  });
+  const modules = manager.loadModules();
+  const byId = Object.fromEntries(modules.map((m) => [m.id, m]));
+  for (const [moduleId, serviceIds] of [
+    ['omnichat', ['telegram', 'whatsapp']],
+    ['omnibook', ['facebook', 'messenger']]
+  ]) {
+    for (const serviceId of serviceIds) {
+      const service = byId[moduleId].services.find((s) => s.id === serviceId);
+      assert.ok(service.icon, `${moduleId}/${serviceId} icon field`);
+      assert.ok(service.iconDataUrl && service.iconDataUrl.startsWith('data:image/png;base64,'),
+        `${moduleId}/${serviceId} icon data url`);
+    }
+  }
+  // Packing keeps the service icons inside the module zip.
+  for (const moduleId of ['omnichat', 'omnibook']) {
+    const out = path.join(root, `pack-${moduleId}`);
+    const { manifest } = packModule({
+      moduleDir: path.join(__dirname, '..', 'modules', moduleId), outDir: out, notes: 'test'
+    });
+    const entries = readZip(fs.readFileSync(path.join(out, manifest.asset)));
+    const names = entries.map((e) => e.name);
+    for (const service of byId[moduleId].services) {
+      assert.ok(names.includes(service.icon), `${moduleId} zip contains ${service.icon}`);
+    }
+    assert.ok(names.includes('icons/module.png'));
+  }
+});

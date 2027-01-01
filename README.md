@@ -5,7 +5,7 @@ Un'unica applicazione Windows modulare che compone **OmniAi**, **OmniChat** e
 aggiornabili separatamente tramite le release GitHub delle rispettive repo,
 senza reinstallare l'app e senza perdere le sessioni.
 
-![Omnibus — modulo OmniAi](assets/screenshot.png)
+![Omnibus — modulo OmniAi, interfaccia restilizzata](assets/screenshot.png)
 
 ![Omnibus — vista Moduli e impostazioni](assets/screenshot-modules.png)
 
@@ -25,7 +25,27 @@ e il login avviene solo nelle pagine ufficiali dei servizi, dentro i pannelli.
 Omnibus non vede e non salva le password.
 
 Nella barra a sinistra ogni modulo ha la sua **icona vera** (OmniAi, OmniChat,
-Omnibook), inclusa nel pacchetto modulo e aggiornabile con esso.
+Omnibook), inclusa nel pacchetto modulo e aggiornabile con esso. Anche ogni
+**servizio** ha la sua icona ufficiale (Muse, Gemini, ChatGPT, Claude,
+Perplexity, Grok, Midjourney, ElevenLabs, Suno, Telegram, WhatsApp, Facebook,
+Messenger), visibile in sidebar, nelle intestazioni dei gruppi e nelle testate
+dei pannelli.
+
+L'interfaccia è stata **restilizzata** (v0.2.0) su design system scuro:
+barra titolo integrata con ricerca globale, rail moduli con badge non letti,
+sidebar con gruppi servizio collassabili, caselle card, divisori con grip e
+barra di stato con riepilogo reale del modulo.
+
+Ogni **casella** (pannello) può avere un **colore proprio**: bordo, testata
+tinta, titolo e anello icona nel colore scelto, così si riconosce a colpo
+d'occhio quale account è dove. Si imposta dal pulsante ● nella testata del
+pannello o col tasto destro sul nome (palette, colore personalizzato o
+«Rimuovi colore») ed è il colore dell'account: lo segue in qualunque casella
+e resta salvato al riavvio.
+
+La **grandezza delle finestre interne** si regola trascinando i divisori tra
+le caselle: verticale nel layout a 2, a croce nel layout a 4. Le proporzioni
+si salvano per modulo e layout; doppio click sul divisore per tornare 50/50.
 
 I pannelli si presentano ai servizi con un'identità **Chrome pulita e
 coerente** (user-agent ridotto senza token app/Electron e client hints
@@ -44,12 +64,33 @@ Funzioni del core, attivate dai feature flag del modulo:
 - download dai pannelli direttamente nella cartella **Download** di Windows,
   senza sovrascrivere omonimi, con avviso e azioni «Mostra nella cartella» /
   «Apri Download»;
-- colore account (tasto destro sul nome), rinomina/modifica, ricerca account;
+- colore casella/account (pulsante ● in testata o tasto destro sul nome),
+  rinomina/modifica, ricerca account;
+- divisori trascinabili tra pannelli con proporzioni salvate per modulo/layout;
 - **broadcast** prompt nei pannelli AI visibili (OmniAi);
 - **migrazione agenti** con import scheda (.md/.txt/.json, character card,
   SOUL.md), prompt copiabile ed export/import workspace JSON senza sessioni
   né password (OmniAi);
 - badge non letti dal titolo pagina (OmniChat, Omnibook).
+
+## Backup: spostarsi senza rifare i login
+
+Dalla vista **Moduli e impostazioni → Backup Omnibus**:
+
+- **Esporta backup…** crea `omnibus-backup-AAAA-MM-GG.zip` con account,
+  configurazione, **sessioni di login**, moduli scaricati e impostazioni
+  (le cache rigenerabili sono escluse).
+- **Importa backup…** valida lo zip, chiede conferma, salva una **copia di
+  sicurezza automatica** dei dati attuali accanto alla cartella dati,
+  sostituisce account e sessioni e riavvia Omnibus per completare il
+  ripristino.
+
+⚠ Il backup contiene le sessioni di login: **trattalo come una password**,
+non condividerlo e non caricarlo su servizi pubblici. Sullo stesso PC e
+utente Windows i login sopravvivono integralmente; su un PC o utente diverso
+account e configurazione si portano dietro di sicuro, ma alcuni login basati
+su cookie cifrati da Windows (tipicamente Google/Facebook) potrebbero
+richiedere un nuovo accesso.
 
 ## Aggiornamenti modulari
 
@@ -114,14 +155,16 @@ aggiornamenti successivi (core e moduli) arrivano da soli da GitHub.
 ```bash
 npm install
 npm start        # avvio in sviluppo
-npm test         # test logica moduli (versioni, manifesto, hash, rollback, traversal)
+npm test         # test moduli, identità/passkey, backup, colori/divisori
 npm run dist:win # installer Windows (artifact, senza pubblicazione)
 ```
 
 Struttura: `src/main.js` (core), `src/core/modules.js` (registro, validazione,
 aggiornamento moduli), `src/core/identity.js` (identità Chrome pulita dei
 pannelli), `src/core/passkey-guard.js` + `src/guest-preload.js` (stop ai
-prompt passkey automatici), `src/core/zip.js` (zip senza dipendenze native),
+prompt passkey automatici), `src/core/backup.js` (export/import backup con
+ripristino allo startup), `src/core/ui-state.js` (colori casella e
+proporzioni divisori), `src/core/zip.js` (zip senza dipendenze native),
 `src/renderer/` (UI), `modules/<id>/module.json` (moduli base inclusi),
 `scripts/pack-module.js` (impacchettamento per le release modulo).
 

@@ -10,6 +10,7 @@ const path = require('path');
 const { ModuleManager, MODULE_SOURCES } = require('./core/modules');
 const { buildIdentity, applyIdentityHeaders } = require('./core/identity');
 const { mergeSubframePermissionsPolicy } = require('./core/passkey-guard');
+const backup = require('./core/backup');
 
 /* Clean Chrome identity for every guest panel/popup: no app/Electron UA
    tokens, coherent Sec-CH-UA hints. WhatsApp Web blocks panels that still
@@ -22,6 +23,13 @@ app.userAgentFallback = identity.userAgent;
 const GUEST_PRELOAD = path.join(__dirname, 'guest-preload.js');
 
 if (process.env.OMNIBUS_USER_DATA) app.setPath('userData', process.env.OMNIBUS_USER_DATA);
+// Apply a staged backup restore before Chromium opens any storage.
+try {
+  const restored = backup.applyPendingRestore(app.getPath('userData'));
+  if (restored) console.log(`Backup Omnibus ripristinato (creato il ${restored.createdAt || 'data ignota'}).`);
+} catch (error) {
+  console.error('Ripristino backup non riuscito:', error);
+}
 const UPDATES_DISABLED = process.env.OMNIBUS_DISABLE_UPDATES === '1';
 
 const moduleManager = new ModuleManager({
@@ -35,8 +43,11 @@ const settingsPath = path.join(app.getPath('userData'), 'settings.json');
 function readSettings() {
   try {
     const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    return { autoModuleUpdates: parsed.autoModuleUpdates !== false };
-  } catch { return { autoModuleUpdates: true }; }
+    return {
+      autoModuleUpdates: parsed.autoModuleUpdates !== false,
+      lastBackupAt: typeof parsed.lastBackupAt === 'string' ? parsed.lastBackupAt : null
+    };
+  } catch { return { autoModuleUpdates: true, lastBackupAt: null }; }
 }
 function writeSettings(settings) {
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
@@ -129,8 +140,15 @@ function createWindow() {
     height: 950,
     minWidth: 1024,
     minHeight: 640,
-    backgroundColor: '#0a1122',
+    backgroundColor: '#080e14',
     title: 'Omnibus',
+    // Integrated title bar on Windows (drag region + search in the app
+    // bar, native minimize/maximize/close via overlay). Other platforms
+    // keep the native frame with the app bar below it.
+    ...(process.platform === 'win32' ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#0a0f18', symbolColor: '#dbe4f2', height: 42 }
+    } : {}),
     icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -248,7 +266,7 @@ app.on('web-contents-created', (_event, contents) => {
         width: 560,
         height: 720,
         autoHideMenuBar: true,
-        backgroundColor: '#0a1122',
+        backgroundColor: '#080e14',
         webPreferences: {
           session: contents.session,
           preload: GUEST_PRELOAD,
@@ -351,6 +369,9 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if (patch && typeof patch.autoModuleUpdates === 'boolean') {
     settings.autoModuleUpdates = patch.autoModuleUpdates;
   }
+  if (patch && typeof patch.lastBackupAt === 'string') {
+    settings.lastBackupAt = patch.lastBackupAt;
+  }
   writeSettings(settings);
   return settings;
 });
@@ -377,6 +398,95 @@ ipcMain.handle('downloads:show-item', (_e, filePath) => {
   return true;
 });
 
+// --- Backup export/import (accounts + login sessions in one zip) ---
+async function flushAllSessions() {
+  try { await session.defaultSession.flushStorageData(); } catch { /* best effort */ }
+  for (const partition of preparedSessions) {
+    try { await session.fromPartition(partition).flushStorageData(); } catch { /* best effort */ }
+  }
+}
+ipcMain.handle('backup:export', async () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Esporta backup Omnibus',
+    defaultPath: path.join(app.getPath('documents'), backup.backupFileName()),
+    filters: [{ name: 'Backup Omnibus (zip)', extensions: ['zip'] }]
+  });
+  if (canceled || !filePath) return { ok: false, canceled: true };
+  try {
+    await flushAllSessions();
+    const { buffer, manifest } = backup.createBackup({
+      userDataDir: app.getPath('userData'),
+      appVersion: app.getVersion()
+    });
+    fs.writeFileSync(filePath, buffer);
+    const settings = readSettings();
+    settings.lastBackupAt = new Date().toISOString();
+    writeSettings(settings);
+    return { ok: true, path: filePath, bytes: buffer.length, fileCount: manifest.fileCount, lastBackupAt: settings.lastBackupAt };
+  } catch (error) {
+    console.error('Backup export failed:', error);
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle('backup:import', async () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Importa backup Omnibus',
+    properties: ['openFile'],
+    filters: [{ name: 'Backup Omnibus (zip)', extensions: ['zip'] }]
+  });
+  if (canceled || !filePaths.length) return { ok: false, canceled: true };
+  try {
+    const stat = fs.statSync(filePaths[0]);
+    if (stat.size > backup.LIMITS.maxTotalBytes) {
+      return { ok: false, error: 'File di backup troppo grande.' };
+    }
+    const buffer = fs.readFileSync(filePaths[0]);
+    const { manifest } = backup.validateBackup(buffer);
+    const created = manifest.createdAt
+      ? new Date(manifest.createdAt).toLocaleString('it-IT')
+      : 'data ignota';
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      title: 'Importa backup Omnibus',
+      message: 'Sostituire account e sessioni attuali con quelle del backup?',
+      detail: `Backup del ${created} (Omnibus ${manifest.appVersion || '?'}, ` +
+        `${manifest.fileCount || '?'} file). Account, configurazione e sessioni di login ` +
+        'correnti verranno sostituiti e Omnibus si riavvierà. Prima del ripristino ' +
+        'verrà salvata una copia di sicurezza automatica dei dati attuali.',
+      buttons: ['Annulla', 'Importa e riavvia'],
+      defaultId: 0,
+      cancelId: 0
+    });
+    if (response !== 1) return { ok: false, canceled: true };
+    // Automatic safety copy of current data, next to the userData folder.
+    await flushAllSessions();
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    const safetyPath = path.join(path.dirname(app.getPath('userData')),
+      `Omnibus-backup-sicurezza-${stamp}.zip`);
+    const safety = backup.createBackup({
+      userDataDir: app.getPath('userData'),
+      appVersion: app.getVersion()
+    });
+    fs.writeFileSync(safetyPath, safety.buffer);
+    backup.stageRestore(buffer, app.getPath('userData'));
+    await dialog.showMessageBox(win, {
+      type: 'info',
+      title: 'Backup importato',
+      message: 'Omnibus si riavvia per completare il ripristino.',
+      detail: `Copia di sicurezza dei dati precedenti: ${safetyPath}`,
+      buttons: ['Riavvia ora']
+    });
+    app.relaunch();
+    app.exit(0);
+    return { ok: true, safetyPath };
+  } catch (error) {
+    console.error('Backup import failed:', error);
+    return { ok: false, error: error.message };
+  }
+});
+
 // --- Screenshot capture hook (local diagnostics / README screenshots) ---
 async function maybeCapture(win) {
   const capturePath = process.env.OMNIBUS_CAPTURE_PATH;
@@ -384,7 +494,66 @@ async function maybeCapture(win) {
   const view = process.env.OMNIBUS_CAPTURE_VIEW || 'workspace';
   await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
   await new Promise((r) => setTimeout(r, 1200));
-  if (process.env.OMNIBUS_CAPTURE_SEED === 'empty-panels') {
+  const captureSeed = process.env.OMNIBUS_CAPTURE_SEED;
+  if (captureSeed && captureSeed !== 'empty-panels') {
+    // Deterministic feature screenshots: real UI, generic accounts with
+    // blank panels (no service pages, no personal data).
+    await win.webContents.executeJavaScript(`(() => {
+      const seed = ${JSON.stringify('__SEED__')};
+      const raw = localStorage.getItem('omnibus-state-v1');
+      if (raw) {
+        const state = JSON.parse(raw);
+        for (const entry of Object.values(state.modules)) {
+          for (const account of entry.accounts) account.url = 'about:blank';
+        }
+        if (seed === 'omnichat' || seed === 'omnibook') {
+          state.activeModule = seed;
+          const entry = state.modules[seed];
+          entry.layout = 2;
+          entry.splits = { 2: { col: 0.5 }, 4: { col: 0.5, row: 0.5 } };
+          entry.slots = entry.accounts.slice(0, 2).map((a) => a.id);
+          entry.activeSlot = 0;
+        }
+        if (seed === 'omniai') {
+          state.activeModule = 'omniai';
+          const entry = state.modules.omniai;
+          entry.layout = 2;
+          entry.splits = { 2: { col: 0.5 }, 4: { col: 0.5, row: 0.5 } };
+          entry.slots = [entry.accounts[0].id, entry.accounts[2].id, null, null];
+          entry.activeSlot = 0;
+        }
+        if (seed === 'omnichat4') {
+          state.activeModule = 'omnichat';
+          const entry = state.modules.omnichat;
+          const extra = [
+            { id: 'seedtg2', service: 'telegram', label: 'Telegram — Account 2', url: 'about:blank', color: '#fb923c' },
+            { id: 'seedwa2', service: 'whatsapp', label: 'WhatsApp — Account 2', url: 'about:blank', color: '#a78bfa' }
+          ];
+          for (const account of extra) {
+            if (!entry.accounts.some((a) => a.id === account.id)) entry.accounts.push(account);
+          }
+          entry.layout = 4;
+          entry.splits = { 2: { col: 0.5 }, 4: { col: 0.58, row: 0.45 } };
+          entry.slots = [entry.accounts[0].id, entry.accounts[1].id, 'seedtg2', 'seedwa2'];
+          entry.activeSlot = 0;
+        }
+        if (seed === 'colored') {
+          state.activeModule = 'omniai';
+          const entry = state.modules.omniai;
+          entry.layout = 4;
+          entry.splits = { 2: { col: 0.5 }, 4: { col: 0.62, row: 0.42 } };
+          entry.slots = entry.accounts.slice(0, 4).map((a) => a.id);
+          entry.activeSlot = 0;
+        }
+        localStorage.setItem('omnibus-state-v1', JSON.stringify(state));
+      }
+      location.reload();
+      return true;
+    })()`.replace('__SEED__', captureSeed));
+    await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  if (captureSeed === 'empty-panels') {
     // Deterministic README screenshot: real UI, generic default accounts,
     // no service login pages. Only active with the capture env vars set.
     await win.webContents.executeJavaScript(`(() => {
@@ -409,6 +578,28 @@ async function maybeCapture(win) {
     await win.webContents.executeJavaScript(
       "document.getElementById('rail-modules').click(); true");
     await new Promise((r) => setTimeout(r, 600));
+    if (process.env.OMNIBUS_CAPTURE_SCROLL === 'backup') {
+      await win.webContents.executeJavaScript(
+        "document.getElementById('backup-card').scrollIntoView(); true");
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  if (process.env.OMNIBUS_CAPTURE_DRAG === '1') {
+    const result = await win.webContents.executeJavaScript(`(() => {
+      const divider = document.querySelector('.divider-col');
+      const matrix = document.getElementById('matrix');
+      const rect = matrix.getBoundingClientRect();
+      const startX = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: startX, clientY: y, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: startX + 240, clientY: y, bubbles: true }));
+      window.dispatchEvent(new PointerEvent('pointerup', { clientX: startX + 240, clientY: y, bubbles: true }));
+      const state = JSON.parse(localStorage.getItem('omnibus-state-v1'));
+      return { splits: state.modules[state.activeModule].splits,
+               template: matrix.style.gridTemplateColumns };
+    })()`);
+    console.log(`Drag test: ${JSON.stringify(result)}`);
+    await new Promise((r) => setTimeout(r, 400));
   }
   const image = await win.webContents.capturePage();
   fs.writeFileSync(capturePath, image.toPNG());
