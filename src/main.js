@@ -8,6 +8,18 @@ const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const path = require('path');
 const { ModuleManager, MODULE_SOURCES } = require('./core/modules');
+const { buildIdentity, applyIdentityHeaders } = require('./core/identity');
+const { mergeSubframePermissionsPolicy } = require('./core/passkey-guard');
+
+/* Clean Chrome identity for every guest panel/popup: no app/Electron UA
+   tokens, coherent Sec-CH-UA hints. WhatsApp Web blocks panels that still
+   identify as Electron with an "update Chrome" wall. */
+const identity = buildIdentity({
+  chromeVersion: process.versions.chrome,
+  platform: process.platform
+});
+app.userAgentFallback = identity.userAgent;
+const GUEST_PRELOAD = path.join(__dirname, 'guest-preload.js');
 
 if (process.env.OMNIBUS_USER_DATA) app.setPath('userData', process.env.OMNIBUS_USER_DATA);
 const UPDATES_DISABLED = process.env.OMNIBUS_DISABLE_UPDATES === '1';
@@ -76,10 +88,36 @@ function setupDownloads(ses) {
   });
 }
 const ALLOWED_PERMISSIONS = ['media', 'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen'];
+const preparedSessions = new Set();
 function prepareSession(partition) {
   if (typeof partition !== 'string' || !PARTITION_RE.test(partition)) return false;
+  if (preparedSessions.has(partition)) return true;
+  preparedSessions.add(partition);
   const ses = session.fromPartition(partition);
   setupDownloads(ses);
+  ses.setUserAgent(identity.userAgent);
+  // Passkey guard in every frame of this account session (panels + OAuth
+  // popups share it): blocks automatic conditional-mediation prompts.
+  try {
+    ses.registerPreloadScript({ type: 'frame', id: 'omnibus-passkey-guard', filePath: GUEST_PRELOAD });
+  } catch (error) {
+    console.error('Passkey guard registration failed:', error);
+  }
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    callback({ requestHeaders: applyIdentityHeaders(details.requestHeaders, identity) });
+  });
+  // WebAuthn off inside iframes (automatic passkey prompts from embedded
+  // account frames); top-level explicit passkey clicks still work.
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    if (details.resourceType !== 'subFrame') { callback({}); return; }
+    const headers = { ...(details.responseHeaders || {}) };
+    const existingKey = Object.keys(headers)
+      .find((name) => name.toLowerCase() === 'permissions-policy');
+    const existing = existingKey ? headers[existingKey].join(', ') : '';
+    if (existingKey) delete headers[existingKey];
+    headers['Permissions-Policy'] = [mergeSubframePermissionsPolicy(existing)];
+    callback({ responseHeaders: headers });
+  });
   ses.setPermissionRequestHandler((_c, permission, callback) => callback(ALLOWED_PERMISSIONS.includes(permission)));
   ses.setPermissionCheckHandler((_c, permission) => ALLOWED_PERMISSIONS.includes(permission));
   return true;
@@ -191,6 +229,16 @@ function showContextMenu(contents, params) {
 
 app.on('web-contents-created', (_event, contents) => {
   contents.on('context-menu', (_e, params) => showContextMenu(contents, params));
+  // Harden every guest panel before it attaches/navigates: clean identity,
+  // passkey-guard preload, no Node in the guest, session prepared in time
+  // for the very first request.
+  contents.on('will-attach-webview', (_e, webPreferences, params) => {
+    webPreferences.preload = GUEST_PRELOAD;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    if (params && typeof params.partition === 'string') prepareSession(params.partition);
+    if (params) params.useragent = identity.userAgent;
+  });
   if (contents.getType() !== 'webview') return;
   // Login/OAuth popups share the account session, so the login lands in
   // the right isolated profile.
@@ -201,7 +249,12 @@ app.on('web-contents-created', (_event, contents) => {
         height: 720,
         autoHideMenuBar: true,
         backgroundColor: '#0a1122',
-        webPreferences: { session: contents.session, contextIsolation: true, nodeIntegration: false }
+        webPreferences: {
+          session: contents.session,
+          preload: GUEST_PRELOAD,
+          contextIsolation: true,
+          nodeIntegration: false
+        }
       });
       popup.removeMenu();
       popup.loadURL(url);
