@@ -4,6 +4,7 @@
    accounts/sessions are keyed by module+account and survive module updates. */
 
 const STORAGE_KEY = 'omnibus-state-v1';
+const UiState = window.OmnibusUiState;
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const $ = (id) => document.getElementById(id);
 
@@ -48,6 +49,7 @@ if (!state || typeof state !== 'object') {
   state = { activeModule: 'omniai', modules: {}, agents: [] };
 }
 if (!state.modules) state.modules = {};
+if (!state.collapsed || typeof state.collapsed !== 'object') state.collapsed = {};
 if (!Array.isArray(state.agents)) state.agents = [];
 
 function ensureModuleState(moduleId) {
@@ -65,6 +67,8 @@ function ensureModuleState(moduleId) {
   if (!Array.isArray(entry.slots)) entry.slots = [null, null, null, null];
   while (entry.slots.length < 4) entry.slots.push(null);
   if (![1, 2, 4].includes(entry.layout)) entry.layout = 2;
+  entry.splits = UiState.sanitizeSplits(entry.splits);
+  for (const account of entry.accounts) account.color = UiState.normalizeColor(account.color);
   if (!Number.isInteger(entry.activeSlot) || entry.activeSlot >= entry.layout) entry.activeSlot = 0;
   return entry;
 }
@@ -75,6 +79,9 @@ const moduleState = (id) => ensureModuleState(id || state.activeModule);
 const accountById = (moduleId, id) => moduleState(moduleId).accounts.find((a) => a.id === id);
 const serviceOf = (module, serviceId) => module.services.find((s) => s.id === serviceId) || null;
 const partitionOf = (moduleId, account) => `persist:omnibus-${moduleId}-${account.id}`;
+/* Casella colour = the account colour, applied to the whole panel box
+   (border, header tint, title, icon ring). Null = no colour. */
+const accountColor = (account) => (account ? UiState.normalizeColor(account.color) : null);
 
 /* Guest identity (clean Chrome UA + client hints) and the passkey guard
    are owned by the core main process; the renderer only asks it to
@@ -129,6 +136,9 @@ function getWebview(moduleId, account) {
     if (unread.get(key) !== count) {
       unread.set(key, count);
       renderSidebar();
+      renderRail();
+      renderStatusbar();
+      updateSlotHeads();
     }
   });
   webviews.set(key, viewEl);
@@ -163,6 +173,13 @@ function renderRail() {
     btn.innerHTML = '<span class="rail-icon-wrap"></span><span class="rail-label"></span>';
     btn.querySelector('.rail-icon-wrap').appendChild(moduleIcon(module, 'rail-icon'));
     btn.querySelector('.rail-label').textContent = module.railLabel;
+    const moduleUnread = moduleUnreadCount(module.id);
+    if (moduleUnread > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'rail-badge';
+      badge.textContent = moduleUnread > 99 ? '99+' : String(moduleUnread);
+      btn.appendChild(badge);
+    }
     btn.addEventListener('click', () => {
       state.activeModule = module.id;
       view = 'workspace';
@@ -172,11 +189,40 @@ function renderRail() {
     list.appendChild(btn);
   }
   $('rail-modules').classList.toggle('active', view === 'modules');
+  $('rail-settings').classList.toggle('active', view === 'modules');
   $('rail-version').textContent = coreInfo.version ? `v${coreInfo.version}` : '';
+  $('global-search').placeholder = view === 'modules'
+    ? 'Cerca impostazioni o moduli…' : 'Cerca account o servizio…';
+  const current = activeModule();
+  $('titlebar-title').textContent = view === 'modules'
+    ? 'Omnibus — Moduli e Impostazioni'
+    : `Omnibus — ${current ? `${current.name} (Modulo v${current.version})` : ''}`;
   $('workspace').style.display = view === 'workspace' ? 'flex' : 'none';
   $('modules-view').hidden = view !== 'modules';
 }
 $('rail-modules').addEventListener('click', () => { view = 'modules'; renderAll(); });
+$('rail-settings').addEventListener('click', () => { view = 'modules'; renderAll(); });
+
+function moduleUnreadCount(moduleId) {
+  let total = 0;
+  for (const [key, count] of unread) {
+    if (key.startsWith(`${moduleId}:`)) total += count;
+  }
+  return total;
+}
+function renderStatusbar() {
+  const module = activeModule();
+  if (!module) return;
+  if (view === 'modules') {
+    $('statusbar-text').textContent =
+      `Omnibus ${coreInfo.version} · ${modules.length} moduli · Sessioni isolate per account`;
+    return;
+  }
+  const entry = moduleState(module.id);
+  const totalUnread = moduleUnreadCount(module.id);
+  $('statusbar-text').textContent =
+    `${entry.accounts.length} account · ${totalUnread} messaggi non letti · Sessioni isolate per account`;
+}
 
 /* ---------- Sidebar ---------- */
 function renderSidebar() {
@@ -184,9 +230,9 @@ function renderSidebar() {
   if (!module) return;
   const entry = moduleState(module.id);
   $('module-name').textContent = module.name;
-  $('module-name').style.color = module.accent;
+  $('module-name').style.color = '';
   $('module-sub').textContent = `Modulo ${module.version} · ${module.source === 'installed' ? 'aggiornato via GitHub' : 'incluso in Omnibus'}`;
-  $('topbar-title').textContent = `${module.name} — pannelli multi-account`;
+  $('topbar-title').textContent = `${module.name} — Pannelli multi-account`;
   $('open-migration').hidden = !module.features.agentMigration;
   $('broadcast').hidden = !module.features.broadcast;
   document.querySelectorAll('.layout-switch button').forEach((btn) => {
@@ -210,27 +256,43 @@ function renderSidebar() {
       (!query || a.label.toLowerCase().includes(query) || group.name.toLowerCase().includes(query)));
     if (!accounts.length) continue;
     const wrap = document.createElement('div');
-    const heading = document.createElement('div');
-    heading.className = 'group-title';
+    const collapsed = (state.collapsed[module.id] || []).includes(group.id);
+    const heading = document.createElement('button');
+    heading.className = 'group-title' + (collapsed ? ' collapsed' : '');
     heading.appendChild(serviceIcon(module, group.id, 'group-icon'));
     const headingText = document.createElement('span');
     headingText.textContent = group.name;
     heading.appendChild(headingText);
+    const chevron = document.createElement('span');
+    chevron.className = 'chevron';
+    chevron.textContent = '⌄';
+    heading.appendChild(chevron);
+    heading.addEventListener('click', () => {
+      const list = new Set(state.collapsed[module.id] || []);
+      if (list.has(group.id)) list.delete(group.id); else list.add(group.id);
+      state.collapsed[module.id] = [...list];
+      save();
+      renderSidebar();
+    });
     wrap.appendChild(heading);
+    if (collapsed) { nav.appendChild(wrap); continue; }
     for (const account of accounts) {
       const item = document.createElement('button');
       item.className = 'account' + (visibleIds.has(account.id) ? ' visible' : '');
       item.innerHTML = `
         <span class="account-icon-wrap"></span>
-        <span class="meta"><span class="label"></span><span class="service"></span></span>
+        <span class="meta"><span class="label"></span></span>
         <span class="unread" hidden></span>
+        <span class="dot"></span>
         <span class="remove" title="Elimina account e sessione">×</span>`;
+      item.title = `${account.label} · ${group.name}`;
       item.querySelector('.label').textContent = account.label;
-      item.querySelector('.label').style.color = account.color;
-      item.querySelector('.service').textContent = group.name;
+      item.querySelector('.dot').style.background =
+        accountColor(account) || (loaded.has(`${module.id}:${account.id}`) ? '#10b981' : '#33406b');
       const iconWrap = item.querySelector('.account-icon-wrap');
       iconWrap.replaceChildren(serviceIcon(module, account.service, 'account-icon'));
-      iconWrap.style.boxShadow = `0 0 0 2px ${account.color}`;
+      iconWrap.style.boxShadow = accountColor(account)
+        ? `0 0 0 2px ${accountColor(account)}` : 'none';
       iconWrap.classList.toggle('loaded', loaded.has(`${module.id}:${account.id}`));
       const count = unread.get(`${module.id}:${account.id}`) || 0;
       if (module.features.unreadBadges && count > 0) {
@@ -305,10 +367,12 @@ function buildSlots() {
       <div class="slot-head">
         <span class="slot-icon-wrap"></span>
         <span class="title"></span>
+        <span class="slot-unread" hidden></span>
         <span class="url"></span>
         <button data-act="back" title="Indietro">←</button>
         <button data-act="forward" title="Avanti">→</button>
         <button data-act="reload" title="Ricarica">↻</button>
+        <button data-act="color" class="slot-color-btn" title="Colore casella">●</button>
         <button data-act="agent" title="Copia prompt di migrazione agente">⧉</button>
         <button data-act="external" title="Apri nel browser">↗</button>
         <button data-act="close" title="Chiudi pannello">×</button>
@@ -337,6 +401,80 @@ function buildSlots() {
   }
 }
 
+
+/* ---------- Resizable panel dividers ----------
+   Draggable splitters between caselle: vertical in layout 2, cross in
+   layout 4. Proportions persist per module+layout; double-click resets
+   to 50/50. An overlay covers the webviews while dragging so pointer
+   events are never swallowed by the guest pages. */
+const dividerEls = {};
+function buildDividers() {
+  for (const axis of ['col', 'row']) {
+    const el = document.createElement('div');
+    el.className = `divider divider-${axis}`;
+    el.title = 'Trascina per ridimensionare · doppio click: 50/50';
+    el.addEventListener('pointerdown', (event) => startDividerDrag(axis, event));
+    el.addEventListener('dblclick', () => {
+      const entry = moduleState();
+      if (entry.layout === 2 && axis === 'col') entry.splits[2].col = 0.5;
+      if (entry.layout === 4) entry.splits[4][axis] = 0.5;
+      save();
+      applySplits(entry);
+    });
+    matrixEl.appendChild(el);
+    dividerEls[axis] = el;
+  }
+}
+function applySplits(entry) {
+  const layout = entry.layout;
+  if (layout === 2) {
+    const col = entry.splits[2].col;
+    matrixEl.style.gridTemplateColumns = `${col}fr ${1 - col}fr`;
+    matrixEl.style.gridTemplateRows = '1fr';
+    matrixEl.style.setProperty('--split-col', col);
+  } else if (layout === 4) {
+    const { col, row } = entry.splits[4];
+    matrixEl.style.gridTemplateColumns = `${col}fr ${1 - col}fr`;
+    matrixEl.style.gridTemplateRows = `${row}fr ${1 - row}fr`;
+    matrixEl.style.setProperty('--split-col', col);
+    matrixEl.style.setProperty('--split-row', row);
+  } else {
+    matrixEl.style.gridTemplateColumns = '1fr';
+    matrixEl.style.gridTemplateRows = '1fr';
+  }
+  if (dividerEls.col) dividerEls.col.style.display = layout === 1 ? 'none' : '';
+  if (dividerEls.row) dividerEls.row.style.display = layout === 4 ? '' : 'none';
+}
+function startDividerDrag(axis, event) {
+  event.preventDefault();
+  const entry = moduleState();
+  const layout = entry.layout;
+  if (layout === 1 || (layout === 2 && axis === 'row')) return;
+  const overlay = document.createElement('div');
+  overlay.className = `drag-overlay drag-${axis}`;
+  matrixEl.appendChild(overlay);
+  document.body.classList.add(`dragging-${axis}`);
+  const move = (ev) => {
+    const rect = matrixEl.getBoundingClientRect();
+    // Matrix padding 8px + gap 8px: ratio over the split area.
+    const ratio = axis === 'col'
+      ? UiState.splitFromPointer(ev.clientX - rect.left - 14, rect.width - 38, 220)
+      : UiState.splitFromPointer(ev.clientY - rect.top - 10, rect.height - 32, 160);
+    if (layout === 2) entry.splits[2].col = ratio;
+    else entry.splits[4][axis] = ratio;
+    applySplits(entry);
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    overlay.remove();
+    document.body.classList.remove(`dragging-${axis}`);
+    save();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+}
+
 function slotAction(index, action) {
   const module = activeModule();
   const entry = moduleState(module.id);
@@ -348,6 +486,12 @@ function slotAction(index, action) {
   }
   const account = accountById(module.id, entry.slots[index]);
   if (!account) return;
+  if (action === 'color') {
+    const btn = slotEls[index].querySelector('[data-act="color"]');
+    const rect = btn.getBoundingClientRect();
+    openColorMenu(module.id, account, rect.left, rect.bottom + 6);
+    return;
+  }
   const viewEl = getWebview(module.id, account);
   try {
     if (action === 'back' && viewEl.canGoBack()) viewEl.goBack();
@@ -371,23 +515,43 @@ function updateSlotHeads() {
     const url = slot.querySelector('.url');
     const iconWrap = slot.querySelector('.slot-icon-wrap');
     const agentBtn = slot.querySelector('[data-act="agent"]');
+    const colorBtn = slot.querySelector('[data-act="color"]');
     if (!account) {
       title.textContent = 'Pannello vuoto';
       title.style.color = '';
       url.textContent = '';
+      url.hidden = true;
       iconWrap.replaceChildren();
       iconWrap.style.boxShadow = 'none';
       agentBtn.style.display = 'none';
+      colorBtn.style.display = 'none';
+      slot.classList.remove('colored');
+      slot.style.removeProperty('--slot-color');
       return;
     }
     agentBtn.style.display = state.agents.some((a) => a.accountId === account.id) ? '' : 'none';
+    colorBtn.style.display = '';
+    const color = accountColor(account);
+    colorBtn.style.color = color || '#8ea3c4';
+    slot.classList.toggle('colored', Boolean(color));
+    if (color) slot.style.setProperty('--slot-color', color);
+    else slot.style.removeProperty('--slot-color');
     title.textContent = account.label;
-    title.style.color = account.color;
+    title.style.color = '';
+    const slotUnread = slot.querySelector('.slot-unread');
+    const unreadCount = unread.get(`${module.id}:${account.id}`) || 0;
+    slotUnread.hidden = !(module.features.unreadBadges && unreadCount > 0);
+    slotUnread.textContent = unreadCount > 99 ? '99+' : `${unreadCount} non letti`;
     iconWrap.replaceChildren(serviceIcon(module, account.service, 'slot-icon'));
-    iconWrap.style.boxShadow = `0 0 0 2px ${account.color}`;
+    iconWrap.style.boxShadow = color ? `0 0 0 2px ${color}` : 'none';
     const viewEl = webviews.get(`${module.id}:${account.id}`);
-    try { url.textContent = viewEl ? viewEl.getURL() : account.url; }
-    catch { url.textContent = account.url; }
+    let shownUrl = account.url;
+    try { shownUrl = viewEl ? viewEl.getURL() : account.url; }
+    catch { shownUrl = account.url; }
+    // Blank/not-yet-loaded panels show only the account name, no about:blank.
+    const hideUrl = !shownUrl || shownUrl === 'about:blank';
+    url.textContent = hideUrl ? '' : shownUrl;
+    url.hidden = hideUrl;
   });
 }
 
@@ -396,6 +560,7 @@ function renderMatrix() {
   if (!module) return;
   const entry = moduleState(module.id);
   matrixEl.className = `layout-${entry.layout}`;
+  applySplits(entry);
   const inUse = new Set();
   slotEls.forEach((slot, i) => {
     slot.classList.toggle('hidden-slot', i >= entry.layout);
@@ -408,7 +573,15 @@ function renderMatrix() {
       const viewEl = getWebview(module.id, account);
       if (viewEl.parentElement !== body) body.replaceChildren(viewEl);
     } else if (!account) {
-      body.innerHTML = '<div class="empty-slot">Seleziona un account dalla barra laterale<br/>per aprirlo in questo pannello.</div>';
+      body.innerHTML = `
+        <div class="empty-slot">
+          <div class="empty-icon">→</div>
+          <div class="empty-title">Pannello vuoto</div>
+          <div>Seleziona un account dalla barra laterale<br/>per aprirlo in questo pannello.</div>
+          <button type="button" class="empty-connect">＋ Collega account</button>
+        </div>`;
+      body.querySelector('.empty-connect').addEventListener('click', () =>
+        openAccountDialog(module.id, null));
     }
   });
   // Park off-screen webviews (other modules included) so sessions stay
@@ -451,7 +624,22 @@ document.querySelectorAll('.layout-switch button').forEach((btn) => {
     renderAll();
   });
 });
-$('search').addEventListener('input', renderSidebar);
+$('search').addEventListener('input', () => {
+  $('global-search').value = $('search').value;
+  renderSidebar();
+});
+$('global-search').addEventListener('input', () => {
+  const query = $('global-search').value.trim().toLowerCase();
+  if (view === 'modules') {
+    document.querySelectorAll('#module-cards .module-card, .settings-card').forEach((card) => {
+      const haystack = (card.dataset.search || card.textContent).toLowerCase();
+      card.style.display = !query || haystack.includes(query) ? '' : 'none';
+    });
+  } else {
+    $('search').value = $('global-search').value;
+    renderSidebar();
+  }
+});
 
 /* ---------- Account colour / edit menu ---------- */
 const COLOR_PALETTE = [
@@ -468,14 +656,14 @@ function openColorMenu(moduleId, account, x, y) {
   menu.className = 'color-menu';
   const heading = document.createElement('div');
   heading.className = 'color-menu-title';
-  heading.textContent = `Colore — ${account.label}`;
+  heading.textContent = `Colore casella — ${account.label}`;
   menu.appendChild(heading);
   const grid = document.createElement('div');
   grid.className = 'color-grid';
   for (const color of COLOR_PALETTE) {
     const swatch = document.createElement('button');
     swatch.type = 'button';
-    swatch.className = 'color-swatch' + (account.color === color ? ' selected' : '');
+    swatch.className = 'color-swatch' + (accountColor(account) === color ? ' selected' : '');
     swatch.style.background = color;
     swatch.title = color;
     swatch.addEventListener('click', () => {
@@ -492,12 +680,23 @@ function openColorMenu(moduleId, account, x, y) {
   custom.textContent = 'Personalizzato ';
   const picker = document.createElement('input');
   picker.type = 'color';
-  picker.value = account.color;
+  picker.value = accountColor(account) || '#22d3ee';
   picker.addEventListener('input', () => { account.color = picker.value; save(); renderAll(); });
   custom.appendChild(picker);
   menu.appendChild(custom);
   const actions = document.createElement('div');
   actions.className = 'color-menu-actions';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = 'Rimuovi colore';
+  remove.disabled = !accountColor(account);
+  remove.addEventListener('click', () => {
+    account.color = null;
+    save();
+    closeColorMenu();
+    renderAll();
+  });
+  actions.appendChild(remove);
   const edit = document.createElement('button');
   edit.type = 'button';
   edit.textContent = 'Rinomina / modifica';
@@ -527,6 +726,19 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape') cl
 const accountDialog = $('account-dialog');
 let editing = null; // { moduleId, accountId } | null
 
+function renderDialogPalette() {
+  const palette = $('dialog-palette');
+  palette.innerHTML = '';
+  for (const color of COLOR_PALETTE.slice(0, 8)) {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.className = 'color-swatch' + ($('field-color').value === color ? ' selected' : '');
+    swatch.style.background = color;
+    swatch.title = color;
+    swatch.addEventListener('click', () => { $('field-color').value = color; renderDialogPalette(); });
+    palette.appendChild(swatch);
+  }
+}
 function openAccountDialog(moduleId, account) {
   const module = moduleById(moduleId);
   const select = $('field-service');
@@ -549,10 +761,11 @@ function openAccountDialog(moduleId, account) {
     select.value = account.service;
     $('field-label').value = account.label;
     $('field-url').value = account.url;
-    $('field-color').value = account.color;
+    $('field-color').value = accountColor(account) || '#22d3ee';
   } else {
     syncServiceFields(module);
   }
+  renderDialogPalette();
   accountDialog.showModal();
 }
 
@@ -610,6 +823,12 @@ $('account-form').addEventListener('submit', (event) => {
 });
 
 /* ---------- Broadcast (OmniAi) ---------- */
+$('broadcast-text').addEventListener('keydown', (event) => {
+  if (event.ctrlKey && event.key === 'Enter') {
+    event.preventDefault();
+    $('broadcast-button').click();
+  }
+});
 $('broadcast-button').addEventListener('click', () => {
   const module = activeModule();
   const entry = moduleState(module.id);
@@ -822,8 +1041,10 @@ function renderModulesView() {
     const sourceLabel = module.source === 'installed'
       ? `aggiornato via GitHub (incluso: ${module.bundledVersion})`
       : 'incluso nell\'installer';
+    card.dataset.search = `${module.name} ${module.description} ${module.repo}`.toLowerCase();
     card.innerHTML = `
-      <h2><span class="module-icon-wrap"></span><span class="module-title"></span></h2>
+      <h2><span class="card-tile"></span><span class="module-title"></span>
+        <span class="badge-active"></span></h2>
       <div class="version"></div>
       <p class="desc"></p>
       <div class="module-status"></div>
@@ -831,14 +1052,19 @@ function renderModulesView() {
         <button data-act="check">Controlla aggiornamento</button>
         <button data-act="rollback" hidden>Ripristina versione precedente</button>
       </div>`;
-    card.querySelector('.module-icon-wrap').appendChild(moduleIcon(module, 'module-icon'));
+    const tile = card.querySelector('.card-tile');
+    tile.style.background = `color-mix(in srgb, ${module.accent} 26%, #111520)`;
+    tile.appendChild(moduleIcon(module, 'module-icon'));
     card.querySelector('.module-title').textContent = module.name;
+    card.querySelector('.badge-active').textContent = `Attivo · v${module.version}`;
     card.querySelector('.version').textContent =
-      `Versione ${module.version} · ${sourceLabel} · repo ${module.repo} · ${module.services.length} servizi`;
+      `${sourceLabel} · repo ${module.repo} · ${module.services.length} servizi`;
     card.querySelector('.desc').textContent = module.description;
     const statusEl = card.querySelector('.module-status');
     statusEl.className = `module-status ${module.status.state}`;
-    statusEl.textContent = module.status.message;
+    const statusIcon = ['updated', 'up-to-date'].includes(module.status.state) ? '✓ '
+      : ['available', 'error', 'rolled-back'].includes(module.status.state) ? '⚠ ' : '';
+    statusEl.textContent = statusIcon + module.status.message;
     const rollbackBtn = card.querySelector('[data-act="rollback"]');
     rollbackBtn.hidden = !(module.source === 'installed');
     rollbackBtn.textContent = module.previousVersion
@@ -858,8 +1084,12 @@ function renderModulesView() {
     });
     cards.appendChild(card);
   }
-  $('core-status').textContent = `Omnibus ${coreInfo.version} — ${coreInfo.coreUpdateStatus}`;
+  $('core-version-title').textContent = `v${coreInfo.version}`;
+  $('core-status').textContent = coreInfo.coreUpdateStatus;
   $('auto-module-updates').checked = coreInfo.settings.autoModuleUpdates !== false;
+  $('backup-last').textContent = coreInfo.settings.lastBackupAt
+    ? `Ultimo backup eseguito: ${new Date(coreInfo.settings.lastBackupAt).toLocaleString('it-IT')}`
+    : 'Nessun backup ancora eseguito da questa installazione.';
 }
 $('check-all-modules').addEventListener('click', async (event) => {
   event.target.disabled = true;
@@ -869,6 +1099,37 @@ $('check-all-modules').addEventListener('click', async (event) => {
 $('check-core').addEventListener('click', () => window.omnibus.checkCoreUpdates());
 $('auto-module-updates').addEventListener('change', async (event) => {
   coreInfo.settings = await window.omnibus.setSettings({ autoModuleUpdates: event.target.checked });
+});
+
+/* ---------- Backup export/import ---------- */
+function backupStatus(message) { $('backup-status').textContent = message; }
+$('backup-export').addEventListener('click', async (event) => {
+  event.target.disabled = true;
+  backupStatus('Creazione backup in corso…');
+  try {
+    const result = await window.omnibus.exportBackup();
+    if (result.ok) {
+      if (result.lastBackupAt) {
+        coreInfo.settings.lastBackupAt = result.lastBackupAt;
+        renderModulesView();
+      }
+      backupStatus(`Backup esportato: ${result.path} (${(result.bytes / 1048576).toFixed(1)} MB, ${result.fileCount} file). ` +
+        'Contiene le sessioni di login: conservalo come una password.');
+    } else if (!result.canceled) {
+      backupStatus(`Esportazione non riuscita: ${result.error || 'errore sconosciuto'}`);
+    } else backupStatus('');
+  } finally { event.target.disabled = false; }
+});
+$('backup-import').addEventListener('click', async (event) => {
+  event.target.disabled = true;
+  backupStatus('Importazione backup…');
+  try {
+    const result = await window.omnibus.importBackup();
+    if (!result.ok && !result.canceled) {
+      backupStatus(`Importazione non riuscita: ${result.error || 'errore sconosciuto'}`);
+    } else if (result.canceled) backupStatus('');
+    // On success the core relaunches the app to apply the restore.
+  } finally { event.target.disabled = false; }
 });
 
 /* ---------- Downloads toast ---------- */
@@ -931,6 +1192,7 @@ function renderAll() {
   renderRail();
   renderSidebar();
   renderMatrix();
+  renderStatusbar();
   if (view === 'modules') renderModulesView();
 }
 
@@ -941,5 +1203,6 @@ function renderAll() {
   if (!moduleById(state.activeModule)) state.activeModule = modules[0].id;
   save();
   buildSlots();
+  buildDividers();
   renderAll();
 })();

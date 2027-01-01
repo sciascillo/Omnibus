@@ -8,83 +8,125 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <nav id="rail" aria-label="Moduli Omnibus">
-    <img id="rail-logo" src="../../assets/icon.png" alt="Omnibus" />
-    <div id="rail-modules-list"></div>
-    <div class="rail-spacer"></div>
-    <button id="rail-modules" class="rail-button" title="Moduli e impostazioni">
-      <span class="rail-glyph">▦</span>
-      <span class="rail-label">Moduli</span>
-    </button>
-    <div id="rail-version"></div>
-  </nav>
+  <header id="titlebar">
+    <div class="titlebar-left">
+      <img id="titlebar-logo" src="../../assets/icon.png" alt="" />
+      <span id="titlebar-title">Omnibus</span>
+    </div>
+    <div class="titlebar-search">
+      <span class="search-icon">⌕</span>
+      <input id="global-search" type="search" placeholder="Cerca account o servizio…" />
+    </div>
+    <div class="titlebar-right"></div>
+  </header>
 
-  <section id="workspace">
-    <aside id="sidebar">
-      <div class="brand">
-        <div>
+  <div id="shell">
+    <nav id="rail" aria-label="Moduli Omnibus">
+      <img id="rail-logo" src="../../assets/icon.png" alt="Omnibus" />
+      <div id="rail-modules-list"></div>
+      <div class="rail-spacer"></div>
+      <button id="rail-modules" class="rail-button" title="Moduli e impostazioni">
+        <span class="rail-glyph">▦</span>
+        <span class="rail-label">Moduli</span>
+        <span id="rail-version"></span>
+      </button>
+      <button id="rail-settings" class="rail-button" title="Impostazioni">
+        <span class="rail-glyph">⚙</span>
+        <span class="rail-label">Impostazioni</span>
+      </button>
+    </nav>
+
+    <section id="workspace">
+      <aside id="sidebar">
+        <div class="brand">
           <div id="module-name" class="brand-name">Omnibus</div>
           <div id="module-sub" class="brand-sub">Workspace multi-account</div>
         </div>
-      </div>
-      <input id="search" type="search" placeholder="Cerca account…" />
-      <nav id="accounts"></nav>
-      <button id="add-account" class="primary">+ Aggiungi account</button>
-      <button id="open-migration" hidden>Migrazione agenti</button>
-      <div class="sidebar-foot">
-        Ogni account ha un profilo isolato e persistente.
-        Login solo nelle pagine ufficiali dei servizi, dentro i pannelli.
-      </div>
-    </aside>
+        <div class="sidebar-search">
+          <span class="search-icon">⌕</span>
+          <input id="search" type="search" placeholder="Cerca account o servizio…" />
+        </div>
+        <nav id="accounts"></nav>
+        <button id="add-account" class="add-account">＋ Aggiungi Account</button>
+        <button id="open-migration" class="secondary-action" hidden>⇄ Migrazione agenti</button>
+        <div class="sidebar-foot">Profili isolati · Sessioni persistenti</div>
+      </aside>
 
-    <main id="stage">
-      <header id="topbar">
-        <div id="topbar-title"></div>
-        <div class="topbar-actions">
+      <main id="stage">
+        <header id="topbar">
+          <div id="topbar-title"></div>
           <div class="layout-switch" role="group" aria-label="Numero di pannelli">
             <button data-layout="1" title="1 pannello">1</button>
             <button data-layout="2" title="2 pannelli">2</button>
             <button data-layout="4" title="4 pannelli">4</button>
           </div>
+        </header>
+        <div id="matrix"></div>
+        <div id="broadcast" hidden>
+          <div class="broadcast-label">BROADCAST PROMPT <span>(invia a tutti i pannelli visibili)</span></div>
+          <div class="broadcast-row">
+            <textarea id="broadcast-text" rows="1"
+              placeholder="Scrivi un prompt da inviare contemporaneamente a tutti i pannelli visibili…"></textarea>
+            <label class="broadcast-enter"><input type="checkbox" id="broadcast-send" /> Premi Invio dopo l'inserimento</label>
+            <button id="broadcast-button" class="primary">Inserisci in tutti i pannelli (Ctrl+Enter)</button>
+          </div>
         </div>
+      </main>
+    </section>
+
+    <section id="modules-view" hidden>
+      <header class="modules-head">
+        <div>
+          <h1>Moduli e Impostazioni</h1>
+          <p>Gestione indipendente dei moduli, aggiornamenti e backup senza reinstallare Omnibus</p>
+        </div>
+        <button id="check-all-modules" class="primary">↻ Controlla aggiornamenti moduli</button>
       </header>
-      <div id="matrix"></div>
-      <div id="broadcast" hidden>
-        <textarea id="broadcast-text" rows="2"
-          placeholder="Broadcast: scrivi un prompt e inseriscilo in tutti i pannelli AI visibili…"></textarea>
-        <label class="broadcast-enter"><input type="checkbox" id="broadcast-send" /> Premi Invio dopo</label>
-        <button id="broadcast-button" class="primary">Inserisci in tutti i pannelli</button>
-      </div>
-    </main>
-  </section>
 
-  <section id="modules-view" hidden>
-    <header class="modules-head">
-      <div>
-        <h1>Moduli e impostazioni</h1>
-        <p>Un solo installer, moduli aggiornabili separatamente dalle release GitHub
-           delle rispettive repo, senza reinstallare Omnibus e senza perdere le sessioni.</p>
-      </div>
-      <button id="check-all-modules" class="primary">Controlla aggiornamenti moduli</button>
-    </header>
+      <div id="module-cards"></div>
 
-    <div id="module-cards"></div>
+      <div class="settings-grid">
+        <div class="settings-card" data-search="core omnibus aggiornamenti automatici">
+          <h2><span class="card-tile tile-core"><img src="../../assets/icon.png" alt="" /></span>
+            <span>Core Omnibus <span id="core-version-title"></span></span></h2>
+          <p class="card-sub">In esecuzione (versione stabile)</p>
+          <p id="core-status">—</p>
+          <label class="toggle">
+            <input type="checkbox" id="auto-module-updates" checked />
+            <span class="toggle-track"></span>
+            Controllo automatico aggiornamenti moduli (avvio + ogni 6 ore)
+          </label>
+          <div class="settings-row">
+            <button id="check-core">Controlla aggiornamenti del core</button>
+          </div>
+          <p class="hint">I moduli sono dichiarativi (servizi, icone, colori): Omnibus non esegue
+             codice scaricato. Ogni pacchetto viene verificato con sha256 e, se non carica,
+             viene ripristinata automaticamente la versione precedente.</p>
+        </div>
 
-    <div class="settings-card">
-      <h2>Core Omnibus</h2>
-      <p id="core-status">—</p>
-      <div class="settings-row">
-        <button id="check-core">Controlla aggiornamenti del core</button>
-        <label class="toggle">
-          <input type="checkbox" id="auto-module-updates" checked />
-          Controllo automatico aggiornamenti moduli (avvio + ogni 6 ore)
-        </label>
+        <div class="settings-card" id="backup-card" data-search="backup ripristino esporta importa sessioni">
+          <h2><span class="card-tile tile-backup">⛁</span>
+            <span>Backup e Ripristino dei Dati</span></h2>
+          <p class="card-sub">Account, sessioni e impostazioni in un unico file</p>
+          <p>Esporta o importa account, configurazione, sessioni di login e moduli
+             scaricati in un unico zip (cache escluse), per spostarti su un'altra
+             installazione senza rifare i login. L'importazione sostituisce account
+             e sessioni attuali, salva prima una copia di sicurezza automatica e
+             riavvia Omnibus.</p>
+          <p class="hint backup-warning">⚠ Il backup contiene le tue sessioni di login:
+             trattalo come una password. Non condividerlo e non caricarlo su servizi pubblici.</p>
+          <div class="settings-row">
+            <button id="backup-export">⭳ Esporta backup completo</button>
+            <button id="backup-import" class="primary">⭱ Importa backup</button>
+          </div>
+          <p id="backup-last" class="hint"></p>
+          <p id="backup-status" class="hint"></p>
+        </div>
       </div>
-      <p class="hint">I moduli sono dichiarativi (servizi, icone, colori): Omnibus non esegue
-         codice scaricato. Ogni pacchetto viene verificato con sha256 e, se non carica,
-         viene ripristinata automaticamente la versione precedente.</p>
-    </div>
-  </section>
+    </section>
+  </div>
+
+  <footer id="statusbar"><span id="statusbar-text"></span></footer>
 
   <div id="pool" aria-hidden="true"></div>
 
@@ -95,19 +137,20 @@
         <select id="field-service"></select>
       </label>
       <label>Nome account
-        <input id="field-label" required maxlength="60" />
+        <input id="field-label" required maxlength="60" placeholder="Es. Personale, Work…" />
       </label>
       <label>URL
         <input id="field-url" required type="url" placeholder="https://…" />
       </label>
-      <label>Colore
-        <input id="field-color" type="color" value="#22d3ee" />
+      <label>Colore casella
+        <span class="dialog-palette" id="dialog-palette"></span>
+        <input id="field-color" type="color" value="#705aed" />
       </label>
       <p class="hint">Verrà creato un profilo isolato: il login avviene nella pagina
          ufficiale del servizio, dentro il pannello. Omnibus non vede la tua password.</p>
       <div class="dialog-actions">
         <button value="cancel" formnovalidate>Annulla</button>
-        <button value="save" class="primary">Aggiungi</button>
+        <button value="save" class="primary">Collega account</button>
       </div>
     </form>
   </dialog>
@@ -134,6 +177,7 @@
     <p id="migration-status" class="hint"></p>
   </dialog>
 
+  <script src="../core/ui-state.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
