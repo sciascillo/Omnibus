@@ -70,6 +70,14 @@ function validateModuleDefinition(def, expectedId) {
   });
   const features = {};
   for (const key of KNOWN_FEATURES) features[key] = Boolean(def.features && def.features[key]);
+  let icon = null;
+  if (def.icon != null) {
+    if (typeof def.icon !== 'string' ||
+        !/^icons\/[a-z0-9][a-z0-9._-]*\.(png|jpg|jpeg|webp)$/i.test(def.icon)) {
+      fail('Icona modulo non valida.');
+    }
+    icon = def.icon;
+  }
   return {
     id: def.id,
     name: def.name.trim(),
@@ -77,6 +85,7 @@ function validateModuleDefinition(def, expectedId) {
     minCoreVersion: def.minCoreVersion,
     railLabel: typeof def.railLabel === 'string' && def.railLabel.length <= 12 ? def.railLabel : def.name.trim(),
     glyph: typeof def.glyph === 'string' && def.glyph.length <= 4 ? def.glyph : '◆',
+    icon,
     accent: isHexColor(def.accent) ? def.accent : '#22d3ee',
     description: typeof def.description === 'string' ? def.description.slice(0, 300) : '',
     features,
@@ -104,21 +113,25 @@ function validateUpdateManifest(manifest, expectedId) {
   };
 }
 
+function readIconDataUrl(dir, icon) {
+  if (!icon) return null;
+  try {
+    const iconPath = path.join(dir, icon);
+    const stat = fs.statSync(iconPath);
+    if (!stat.isFile() || stat.size > 512 * 1024) return null;
+    const mime = /\.png$/i.test(icon) ? 'image/png'
+      : /\.webp$/i.test(icon) ? 'image/webp' : 'image/jpeg';
+    return `data:${mime};base64,${fs.readFileSync(iconPath).toString('base64')}`;
+  } catch { return null; /* icon missing: renderer falls back to the glyph */ }
+}
+
 function readModuleDir(dir, expectedId) {
   const raw = fs.readFileSync(path.join(dir, 'module.json'), 'utf8');
   const def = validateModuleDefinition(JSON.parse(raw), expectedId);
   // Attach icons as data URLs so the renderer never touches the filesystem.
+  def.iconDataUrl = readIconDataUrl(dir, def.icon);
   for (const service of def.services) {
-    service.iconDataUrl = null;
-    if (!service.icon) continue;
-    const iconPath = path.join(dir, service.icon);
-    try {
-      const stat = fs.statSync(iconPath);
-      if (!stat.isFile() || stat.size > 512 * 1024) continue;
-      const mime = /\.png$/i.test(service.icon) ? 'image/png'
-        : /\.webp$/i.test(service.icon) ? 'image/webp' : 'image/jpeg';
-      service.iconDataUrl = `data:${mime};base64,${fs.readFileSync(iconPath).toString('base64')}`;
-    } catch { /* icon missing: renderer falls back to the glyph */ }
+    service.iconDataUrl = readIconDataUrl(dir, service.icon);
   }
   return def;
 }
@@ -173,6 +186,9 @@ class ModuleManager {
         candidates.push(entry.previousVersion);
       }
       for (const version of candidates) {
+        // A core update can ship a newer bundled module: it supersedes any
+        // older downloaded package instead of being shadowed by it.
+        if (compareVersions(version, bundled.version) < 0) continue;
         try {
           const def = readModuleDir(this.installedDir(id, version), id);
           if (def.version !== version) fail('Versione installata incoerente.');
@@ -234,6 +250,10 @@ class ModuleManager {
     const checked = validateUpdateManifest(manifest, id);
     if (compareVersions(checked.minCoreVersion, this.coreVersion) > 0) {
       fail(`Il modulo ${checked.version} richiede Omnibus ${checked.minCoreVersion} o superiore (core attuale ${this.coreVersion}).`);
+    }
+    const bundled = this.bundledModule(id);
+    if (compareVersions(checked.version, bundled.version) < 0) {
+      fail(`Pacchetto modulo ${checked.version} più vecchio di quello incluso (${bundled.version}): downgrade rifiutato.`);
     }
     if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length === 0 || zipBuffer.length > MAX_PACKAGE_BYTES) {
       fail('Pacchetto modulo vuoto o troppo grande.');
