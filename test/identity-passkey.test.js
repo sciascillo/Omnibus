@@ -4,7 +4,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('vm');
-const { buildIdentity, applyIdentityHeaders } = require('../src/core/identity');
+const {
+  buildIdentity, applyIdentityHeaders, isGoogleAuthUrl, userAgentForUrl,
+  applyIdentityHeadersForUrl, attachIdentitySwitching,
+  isGoogleAuthCookie, cookieRemovalUrl
+} = require('../src/core/identity');
 const {
   shouldBlockCredentialRequest, passkeyGuardSource
 } = require('../src/core/passkey-guard');
@@ -55,6 +59,132 @@ test('applyIdentityHeaders rewrites UA and every client hint', () => {
   // No duplicate hint headers under different casing.
   const hintKeys = Object.keys(out).filter((k) => k.toLowerCase() === 'sec-ch-ua');
   assert.strictEqual(hintKeys.length, 1);
+});
+
+const ELECTRON_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) omnibus/0.2.1 Chrome/134.0.6998.205 ' +
+  'Electron/35.7.5 Safari/537.36';
+
+test('google auth hosts: exact and regional match, lookalikes rejected', () => {
+  for (const url of [
+    'https://accounts.google.com/v3/signin/rejected',
+    'https://accounts.youtube.com/accounts/SetSID',
+    'https://accounts.google.it/ServiceLogin',
+    'https://accounts.google.co.uk/ServiceLogin',
+    'https://accounts.google.com.au/ServiceLogin'
+  ]) assert.strictEqual(isGoogleAuthUrl(url), true, url);
+  for (const url of [
+    'https://web.whatsapp.com/',
+    'https://chatgpt.com/auth/login',
+    'https://gemini.google.com/app',
+    'https://www.google.com/',
+    'https://accounts.google.com.evil.example/',
+    'https://accounts.google.evil.example/',
+    'https://accounts.youtube.com.evil.example/',
+    'https://evilaccounts.google.com/',
+    'not a url'
+  ]) assert.strictEqual(isGoogleAuthUrl(url), false, url);
+});
+
+test('userAgentForUrl: Electron UA only on google auth, clean elsewhere', () => {
+  const id = buildIdentity({ chromeVersion: '134.0.6998.205', platform: 'win32' });
+  const identities = { cleanUserAgent: id.userAgent, electronUserAgent: ELECTRON_UA };
+  assert.strictEqual(
+    userAgentForUrl('https://accounts.google.com/v3/signin', identities), ELECTRON_UA);
+  for (const url of [
+    'https://web.whatsapp.com/', 'https://chatgpt.com/',
+    'https://gemini.google.com/app', 'https://web.telegram.org/',
+    'https://www.facebook.com/messages'
+  ]) assert.strictEqual(userAgentForUrl(url, identities), id.userAgent, url);
+});
+
+test('headers: google auth keeps client hints untouched, others rewritten', () => {
+  const id = buildIdentity({ chromeVersion: '134.0.6998.205', platform: 'win32' });
+  const incoming = {
+    'User-Agent': id.userAgent,
+    'Sec-CH-UA': '"Chromium";v="134", "Electron";v="35"',
+    'Sec-CH-UA-Full-Version-List':
+      '"Chromium";v="134.0.6998.205", "Electron";v="35.7.5.0"',
+    'Accept-Language': 'it-IT'
+  };
+  const google = applyIdentityHeadersForUrl(
+    incoming, 'https://accounts.google.com/v3/signin', id, ELECTRON_UA);
+  assert.strictEqual(google['User-Agent'], ELECTRON_UA);
+  // Client hints byte-identical: no clean-identity rewrite on auth hosts.
+  assert.strictEqual(google['Sec-CH-UA'], incoming['Sec-CH-UA']);
+  assert.strictEqual(
+    google['Sec-CH-UA-Full-Version-List'], incoming['Sec-CH-UA-Full-Version-List']);
+  assert.strictEqual(google['Accept-Language'], 'it-IT');
+
+  for (const url of ['https://web.whatsapp.com/', 'https://chatgpt.com/']) {
+    const clean = applyIdentityHeadersForUrl(
+      { ...incoming, 'User-Agent': ELECTRON_UA }, url, id, ELECTRON_UA);
+    assert.strictEqual(clean['User-Agent'], id.userAgent, url);
+    assert.ok(!JSON.stringify(clean).toLowerCase().includes('electron'), url);
+    assert.match(clean['Sec-CH-UA'], /"Google Chrome";v="134"/, url);
+  }
+});
+
+test('attachIdentitySwitching intercepts identity crossings both ways', async () => {
+  const id = buildIdentity({ chromeVersion: '134.0.6998.205', platform: 'win32' });
+  const handlers = {};
+  const setCalls = [];
+  const loadCalls = [];
+  let prevented = 0;
+  let stopped = 0;
+  const event = () => ({ preventDefault: () => { prevented += 1; } });
+  const contents = {
+    on: (name, fn) => { handlers[name] = fn; },
+    getUserAgent: () => id.userAgent,
+    setUserAgent: (ua) => setCalls.push(ua),
+    stop: () => { stopped += 1; },
+    loadURL: async (url) => { loadCalls.push(url); }
+  };
+  assert.strictEqual(attachIdentitySwitching(contents,
+    { cleanUserAgent: id.userAgent, electronUserAgent: ELECTRON_UA }), true);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 220));
+  // Same identity: navigation untouched.
+  handlers['will-navigate'](event(), 'https://chatgpt.com/auth/login');
+  await settle();
+  assert.deepStrictEqual(setCalls, []);
+  assert.strictEqual(prevented, 0);
+  // ChatGPT -> Google OAuth redirect: intercepted, UA switched, re-issued.
+  handlers['will-redirect'](event(), 'https://accounts.google.com/v3/signin', false, true);
+  await settle();
+  assert.deepStrictEqual(setCalls, [ELECTRON_UA]);
+  assert.deepStrictEqual(loadCalls, ['https://accounts.google.com/v3/signin']);
+  // Inside Google sign-in: untouched. Subframes never switch identity.
+  handlers['will-navigate'](event(), 'https://accounts.google.com/v3/challenge');
+  handlers['did-start-navigation'](event(), 'https://chatgpt.com/embed', false, false);
+  await settle();
+  assert.strictEqual(prevented, 1);
+  // Back to the service: clean identity restored the same way.
+  handlers['will-redirect'](event(), 'https://chatgpt.com/', false, true);
+  await settle();
+  assert.deepStrictEqual(setCalls, [ELECTRON_UA, id.userAgent]);
+  assert.deepStrictEqual(loadCalls,
+    ['https://accounts.google.com/v3/signin', 'https://chatgpt.com/']);
+  assert.strictEqual(prevented, 2);
+  assert.strictEqual(stopped, 2);
+});
+
+test('google auth cookie cleanup targets only sign-in host cookies', () => {
+  assert.strictEqual(isGoogleAuthCookie(
+    { domain: 'accounts.google.com', name: '__Host-GAPS', path: '/' }), true);
+  assert.strictEqual(isGoogleAuthCookie(
+    { domain: '.accounts.youtube.com', name: 'SID', path: '/' }), true);
+  // Broader Google/service cookies (live sessions) are never removed.
+  for (const domain of ['.google.com', 'gemini.google.com', 'chatgpt.com',
+                        'web.whatsapp.com', '.facebook.com']) {
+    assert.strictEqual(isGoogleAuthCookie({ domain, name: 'x', path: '/' }), false, domain);
+  }
+  assert.strictEqual(cookieRemovalUrl(
+    { domain: '.accounts.google.com', name: 'x', path: '/v3' }),
+    'https://accounts.google.com/v3');
+  assert.strictEqual(cookieRemovalUrl(
+    { domain: 'accounts.google.it', name: 'x' }),
+    'https://accounts.google.it/');
 });
 
 test('shouldBlockCredentialRequest decision table', () => {
