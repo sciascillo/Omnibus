@@ -24,6 +24,19 @@ vive in un profilo Electron isolato e persistente
 e il login avviene solo nelle pagine ufficiali dei servizi, dentro i pannelli.
 Omnibus non vede e non salva le password.
 
+Nella barra a sinistra ogni modulo ha la sua **icona vera** (OmniAi, OmniChat,
+Omnibook), inclusa nel pacchetto modulo e aggiornabile con esso.
+
+I pannelli si presentano ai servizi con un'identità **Chrome pulita e
+coerente** (user-agent ridotto senza token app/Electron e client hints
+`Sec-CH-UA` allineati alla versione Chromium reale): WhatsApp Web non mostra
+più la pagina «aggiorna Chrome» e il login col QR avviene nella pagina
+ufficiale. Le richieste **passkey automatiche** all'apertura dei pannelli
+(conditional mediation, es. la finestra PIN di Windows Hello innescata da
+Meta/WhatsApp) vengono rifiutate in silenzio; una richiesta passkey esplicita
+da click dell'utente passa normalmente, e login con QR, codice o password
+non sono toccati.
+
 Funzioni del core, attivate dai feature flag del modulo:
 
 - menu tasto destro nei pannelli: taglia/copia/incolla, copia link/immagine,
@@ -106,7 +119,9 @@ npm run dist:win # installer Windows (artifact, senza pubblicazione)
 ```
 
 Struttura: `src/main.js` (core), `src/core/modules.js` (registro, validazione,
-aggiornamento moduli), `src/core/zip.js` (zip senza dipendenze native),
+aggiornamento moduli), `src/core/identity.js` (identità Chrome pulita dei
+pannelli), `src/core/passkey-guard.js` + `src/guest-preload.js` (stop ai
+prompt passkey automatici), `src/core/zip.js` (zip senza dipendenze native),
 `src/renderer/` (UI), `modules/<id>/module.json` (moduli base inclusi),
 `scripts/pack-module.js` (impacchettamento per le release modulo).
 
