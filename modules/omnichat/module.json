@@ -1,0 +1,15 @@
+{
+  "id": "omnichat",
+  "name": "OmniChat",
+  "version": "0.1.2",
+  "minCoreVersion": "0.1.0",
+  "railLabel": "OmniChat",
+  "glyph": "✈",
+  "accent": "#25d366",
+  "description": "Telegram e WhatsApp personali, più account di entrambi, senza bot: login nelle pagine ufficiali Telegram Web e WhatsApp Web.",
+  "features": { "broadcast": false, "agentMigration": false, "customService": false, "unreadBadges": true },
+  "services": [
+    { "id": "telegram", "name": "Telegram", "url": "https://web.telegram.org/a/", "color": "#2481cc", "glyph": "✈" },
+    { "id": "whatsapp", "name": "WhatsApp", "url": "https://web.whatsapp.com/", "color": "#25d366", "glyph": "☎" }
+  ]
+}
