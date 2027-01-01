@@ -24,8 +24,10 @@ function crc32(buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/* entries: [{ name: 'module.json', data: Buffer }] -> Buffer (zip) */
-function createZip(entries) {
+/* entries: [{ name: 'module.json', data: Buffer }] -> Buffer (zip).
+   options.level: deflate level (default 9; backups use 6 for speed). */
+function createZip(entries, options) {
+  const level = options && Number.isInteger(options.level) ? options.level : 9;
   const chunks = [];
   const central = [];
   let offset = 0;
@@ -34,7 +36,7 @@ function createZip(entries) {
     const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
     const crc = crc32(data);
     let method = 8;
-    let stored = zlib.deflateRawSync(data, { level: 9 });
+    let stored = zlib.deflateRawSync(data, { level });
     if (stored.length >= data.length) {
       method = 0;
       stored = data;
@@ -83,8 +85,8 @@ const MAX_ENTRIES = 100;
 const MAX_ENTRY_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 
-function assertSafeEntryName(name) {
-  if (typeof name !== 'string' || !name || name.length > 200) {
+function assertSafeEntryName(name, maxNameLength) {
+  if (typeof name !== 'string' || !name || name.length > (maxNameLength || 200)) {
     throw new Error(`Nome voce zip non valido: ${name}`);
   }
   if (name.includes('\\') || name.includes('\0')) {
@@ -102,8 +104,14 @@ function assertSafeEntryName(name) {
 }
 
 /* Parses and inflates a zip buffer. Returns [{ name, data }].
-   Throws on any structural problem, unsafe name, symlink or size abuse. */
-function readZip(buffer) {
+   Throws on any structural problem, unsafe name, symlink or size abuse.
+   options may raise the module-package limits (backups are bigger):
+   { maxEntries, maxEntryBytes, maxTotalBytes, maxNameLength }. */
+function readZip(buffer, options) {
+  const maxEntries = (options && options.maxEntries) || MAX_ENTRIES;
+  const maxEntryBytes = (options && options.maxEntryBytes) || MAX_ENTRY_BYTES;
+  const maxTotalBytes = (options && options.maxTotalBytes) || MAX_TOTAL_BYTES;
+  const maxNameLength = (options && options.maxNameLength) || 200;
   if (!Buffer.isBuffer(buffer) || buffer.length < 22) throw new Error('File zip non valido.');
   // Locate End Of Central Directory (no archive comment support needed,
   // but scan backwards to tolerate one).
@@ -116,7 +124,7 @@ function readZip(buffer) {
   const count = buffer.readUInt16LE(eocd + 10);
   const centralSize = buffer.readUInt32LE(eocd + 12);
   const centralOffset = buffer.readUInt32LE(eocd + 16);
-  if (count > MAX_ENTRIES) throw new Error('Pacchetto modulo con troppe voci.');
+  if (count > maxEntries) throw new Error('Archivio zip con troppe voci.');
   if (centralOffset + centralSize > buffer.length) throw new Error('File zip troncato.');
 
   const entries = [];
@@ -138,16 +146,16 @@ function readZip(buffer) {
     const name = buffer.toString('utf8', pos + 46, pos + 46 + nameLen);
     pos += 46 + nameLen + extraLen + commentLen;
 
-    assertSafeEntryName(name);
+    assertSafeEntryName(name, maxNameLength);
     // Reject unix symlinks and other non-regular files when attrs say so.
     const unixMode = externalAttrs >>> 16;
     if (unixMode && (unixMode & 0o170000) !== 0 && (unixMode & 0o170000) !== 0o100000 && (unixMode & 0o170000) !== 0o040000) {
       throw new Error(`Voce zip non regolare rifiutata: ${name}`);
     }
     if (name.endsWith('/')) continue; // directory entry
-    if (size > MAX_ENTRY_BYTES) throw new Error(`Voce zip troppo grande: ${name}`);
+    if (size > maxEntryBytes) throw new Error(`Voce zip troppo grande: ${name}`);
     total += size;
-    if (total > MAX_TOTAL_BYTES) throw new Error('Pacchetto modulo troppo grande.');
+    if (total > maxTotalBytes) throw new Error('Archivio zip troppo grande.');
 
     if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
       throw new Error('File zip non valido: intestazione locale corrotta.');
@@ -159,7 +167,7 @@ function readZip(buffer) {
     if (compressed.length !== compressedSize) throw new Error('File zip troncato.');
     let data;
     if (method === 0) data = Buffer.from(compressed);
-    else if (method === 8) data = zlib.inflateRawSync(compressed, { maxOutputLength: MAX_ENTRY_BYTES + 1 });
+    else if (method === 8) data = zlib.inflateRawSync(compressed, { maxOutputLength: maxEntryBytes + 1 });
     else throw new Error(`Metodo di compressione zip non supportato: ${method}`);
     if (data.length !== size) throw new Error(`Dimensione voce zip incoerente: ${name}`);
     if (crc32(data) !== crc) throw new Error(`CRC voce zip incoerente: ${name}`);
