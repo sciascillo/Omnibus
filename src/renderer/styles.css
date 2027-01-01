@@ -70,6 +70,8 @@ label input, label select, label textarea { margin-top: 4px; color: var(--text);
   background: var(--panel-2); color: var(--text);
   box-shadow: inset 3px 0 0 var(--rail-accent, var(--accent));
 }
+.rail-icon-wrap { display: flex; align-items: center; justify-content: center; height: 32px; }
+.rail-icon { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; }
 .rail-glyph { font-size: 20px; line-height: 1; }
 .rail-label { font-size: 11px; }
 .rail-spacer { flex: 1; }
@@ -184,6 +186,8 @@ label input, label select, label textarea { margin-top: 4px; color: var(--text);
   border-radius: 14px; padding: 18px;
 }
 .module-card h2 { margin: 0 0 4px; font-size: 19px; display: flex; align-items: center; gap: 10px; }
+.module-icon-wrap { display: flex; align-items: center; }
+.module-icon { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; }
 .module-card .version { color: var(--muted); font-size: 13px; }
 .module-card .desc { color: var(--muted); line-height: 1.5; font-size: 13.5px; min-height: 40px; }
 .module-status {

@@ -76,10 +76,9 @@ const accountById = (moduleId, id) => moduleState(moduleId).accounts.find((a) =>
 const serviceOf = (module, serviceId) => module.services.find((s) => s.id === serviceId) || null;
 const partitionOf = (moduleId, account) => `persist:omnibus-${moduleId}-${account.id}`;
 
-const cleanUserAgent = navigator.userAgent
-  .replace(/\sElectron\/[\d.]+/, '')
-  .replace(/\sOmnibus\/[\d.]+/, '');
-
+/* Guest identity (clean Chrome UA + client hints) and the passkey guard
+   are owned by the core main process; the renderer only asks it to
+   prepare the account session before the panel navigates. */
 const webviews = new Map(); // `${moduleId}:${accountId}` -> <webview>
 const loaded = new Set();
 const unread = new Map();
@@ -108,9 +107,14 @@ function getWebview(moduleId, account) {
   viewEl = document.createElement('webview');
   viewEl.setAttribute('partition', partitionOf(moduleId, account));
   viewEl.setAttribute('allowpopups', '');
-  viewEl.setAttribute('useragent', cleanUserAgent);
-  viewEl.src = account.url;
-  window.omnibus.prepareSession(partitionOf(moduleId, account));
+  // Prepare the session (identity, hints, passkey guard) BEFORE the first
+  // navigation, so even the initial request is already clean.
+  const initialUrl = account.url;
+  window.omnibus.prepareSession(partitionOf(moduleId, account))
+    .catch(() => {})
+    .finally(() => {
+      if (webviews.get(key) === viewEl && !viewEl.src) viewEl.src = initialUrl;
+    });
   viewEl.addEventListener('dom-ready', () => {
     loaded.add(key);
     renderSidebar();
@@ -131,6 +135,22 @@ function getWebview(moduleId, account) {
   return viewEl;
 }
 
+function moduleIcon(module, className) {
+  if (module.iconDataUrl) {
+    const img = document.createElement('img');
+    img.className = className;
+    img.src = module.iconDataUrl;
+    img.alt = module.name;
+    img.draggable = false;
+    return img;
+  }
+  const glyph = document.createElement('span');
+  glyph.className = 'rail-glyph';
+  glyph.textContent = module.glyph;
+  glyph.style.color = module.accent;
+  return glyph;
+}
+
 /* ---------- Rail ---------- */
 function renderRail() {
   const list = $('rail-modules-list');
@@ -140,9 +160,8 @@ function renderRail() {
     btn.className = 'rail-button' + (view === 'workspace' && state.activeModule === module.id ? ' active' : '');
     btn.style.setProperty('--rail-accent', module.accent);
     btn.title = `${module.name} ${module.version}`;
-    btn.innerHTML = '<span class="rail-glyph"></span><span class="rail-label"></span>';
-    btn.querySelector('.rail-glyph').textContent = module.glyph;
-    btn.querySelector('.rail-glyph').style.color = module.accent;
+    btn.innerHTML = '<span class="rail-icon-wrap"></span><span class="rail-label"></span>';
+    btn.querySelector('.rail-icon-wrap').appendChild(moduleIcon(module, 'rail-icon'));
     btn.querySelector('.rail-label').textContent = module.railLabel;
     btn.addEventListener('click', () => {
       state.activeModule = module.id;
@@ -804,7 +823,7 @@ function renderModulesView() {
       ? `aggiornato via GitHub (incluso: ${module.bundledVersion})`
       : 'incluso nell\'installer';
     card.innerHTML = `
-      <h2><span class="module-glyph"></span><span class="module-title"></span></h2>
+      <h2><span class="module-icon-wrap"></span><span class="module-title"></span></h2>
       <div class="version"></div>
       <p class="desc"></p>
       <div class="module-status"></div>
@@ -812,8 +831,7 @@ function renderModulesView() {
         <button data-act="check">Controlla aggiornamento</button>
         <button data-act="rollback" hidden>Ripristina versione precedente</button>
       </div>`;
-    card.querySelector('.module-glyph').textContent = module.glyph;
-    card.querySelector('.module-glyph').style.color = module.accent;
+    card.querySelector('.module-icon-wrap').appendChild(moduleIcon(module, 'module-icon'));
     card.querySelector('.module-title').textContent = module.name;
     card.querySelector('.version').textContent =
       `Versione ${module.version} · ${sourceLabel} · repo ${module.repo} · ${module.services.length} servizi`;
