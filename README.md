@@ -51,7 +51,16 @@ I pannelli si presentano ai servizi con un'identità **Chrome pulita e
 coerente** (user-agent ridotto senza token app/Electron e client hints
 `Sec-CH-UA` allineati alla versione Chromium reale): WhatsApp Web non mostra
 più la pagina «aggiorna Chrome» e il login col QR avviene nella pagina
-ufficiale. Le richieste **passkey automatiche** all'apertura dei pannelli
+ufficiale. **Eccezione mirata per il login Google** (v0.2.1): Google rifiuta
+un browser che si dichiara Chrome mentre gli altri segnali sono
+Chromium/Electron («questo browser o questa app potrebbero non essere
+sicuri»), quindi solo sugli host di accesso Google (`accounts.google.com`,
+`accounts.youtube.com` e domini regionali) i pannelli e i popup OAuth
+presentano l'user-agent Electron originale senza riscrivere i client hints;
+su tutti gli altri host resta l'identità Chrome pulita. Al primo avvio della
+0.2.1 vengono rimossi una tantum, per account, i soli cookie degli host di
+accesso Google lasciati da un tentativo rifiutato, senza toccare le sessioni
+dei servizi. Le richieste **passkey automatiche** all'apertura dei pannelli
 (conditional mediation, es. la finestra PIN di Windows Hello innescata da
 Meta/WhatsApp) vengono rifiutate in silenzio; una richiesta passkey esplicita
 da click dell'utente passa normalmente, e login con QR, codice o password
