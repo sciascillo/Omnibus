@@ -178,3 +178,20 @@ proporzioni divisori), `src/core/zip.js` (zip senza dipendenze native),
 `scripts/pack-module.js` (impacchettamento per le release modulo).
 
 Licenza MIT.
+
+## Code signing policy
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+Omnibus è software open source con licenza [MIT](LICENSE). Gli installer
+Windows delle release ufficiali sono costruiti automaticamente da GitHub
+Actions dal codice di questa repository e firmati tramite SignPath
+Foundation dopo approvazione manuale del manutentore.
+
+- Autore, revisore e approvatore delle release: **sciascillo**
+- Repository e build: https://github.com/sciascillo/Omnibus
+- Dettagli e procedura: [`docs/SIGNING.md`](docs/SIGNING.md)
+
+## Licenza
+
+MIT — vedi [`LICENSE`](LICENSE).
