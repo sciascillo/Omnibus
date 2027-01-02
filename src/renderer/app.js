@@ -51,6 +51,7 @@ if (!state || typeof state !== 'object') {
 if (!state.modules) state.modules = {};
 if (!state.collapsed || typeof state.collapsed !== 'object') state.collapsed = {};
 if (!Array.isArray(state.agents)) state.agents = [];
+if (!state.dialogDrafts || typeof state.dialogDrafts !== 'object') state.dialogDrafts = {};
 
 function ensureModuleState(moduleId) {
   let entry = state.modules[moduleId];
@@ -116,12 +117,9 @@ function getWebview(moduleId, account) {
   viewEl.setAttribute('allowpopups', '');
   // Prepare the session (identity, hints, passkey guard) BEFORE the first
   // navigation, so even the initial request is already clean.
-  const initialUrl = account.url;
   window.omnibus.prepareSession(partitionOf(moduleId, account))
     .catch(() => {})
-    .finally(() => {
-      if (webviews.get(key) === viewEl && !viewEl.src) viewEl.src = initialUrl;
-    });
+    .finally(() => { if (!viewEl.src) viewEl.src = account.url; });
   viewEl.addEventListener('dom-ready', () => {
     loaded.add(key);
     renderSidebar();
@@ -144,6 +142,7 @@ function getWebview(moduleId, account) {
   webviews.set(key, viewEl);
   return viewEl;
 }
+
 
 function moduleIcon(module, className) {
   if (module.iconDataUrl) {
@@ -225,6 +224,59 @@ function renderStatusbar() {
 }
 
 /* ---------- Sidebar ---------- */
+/* Drag-to-reorder accounts in the sidebar, within their service group.
+   Only the sidebar re-renders on drop: open panels are never reloaded.
+   The order lives in entry.accounts, persisted by save() (localStorage,
+   included in the full backup). */
+let dragAccount = null; // { moduleId, accountId, service }
+function clearDropMarks() {
+  document.querySelectorAll('.account.drop-before, .account.drop-after')
+    .forEach((el) => el.classList.remove('drop-before', 'drop-after'));
+}
+function attachAccountDrag(item, moduleId, account) {
+  item.addEventListener('dragstart', (event) => {
+    if (event.target.closest('.remove')) { event.preventDefault(); return; }
+    dragAccount = { moduleId, accountId: account.id, service: account.service };
+    item.classList.add('dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      try { event.dataTransfer.setData('text/plain', account.id); } catch { /* noop */ }
+    }
+  });
+  item.addEventListener('dragend', () => {
+    dragAccount = null;
+    item.classList.remove('dragging');
+    clearDropMarks();
+  });
+  item.addEventListener('dragover', (event) => {
+    if (!dragAccount || dragAccount.moduleId !== moduleId ||
+        dragAccount.service !== account.service ||
+        dragAccount.accountId === account.id) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = item.getBoundingClientRect();
+    const before = event.clientY < rect.top + rect.height / 2;
+    clearDropMarks();
+    item.classList.add(before ? 'drop-before' : 'drop-after');
+    item.dataset.dropPosition = before ? 'before' : 'after';
+  });
+  item.addEventListener('dragleave', () => {
+    item.classList.remove('drop-before', 'drop-after');
+  });
+  item.addEventListener('drop', (event) => {
+    if (!dragAccount || dragAccount.moduleId !== moduleId) return;
+    event.preventDefault();
+    const entry = moduleState(moduleId);
+    entry.accounts = UiState.moveAccount(entry.accounts, dragAccount.accountId,
+      account.id, item.dataset.dropPosition || 'before');
+    dragAccount = null;
+    clearDropMarks();
+    save();
+    renderSidebar();
+  });
+}
+
+
 function renderSidebar() {
   const module = activeModule();
   if (!module) return;
@@ -279,13 +331,17 @@ function renderSidebar() {
     for (const account of accounts) {
       const item = document.createElement('button');
       item.className = 'account' + (visibleIds.has(account.id) ? ' visible' : '');
+      item.draggable = true;
+      item.dataset.accountId = account.id;
+      item.dataset.service = account.service;
       item.innerHTML = `
+        <span class="drag-grip" title="Trascina per riordinare">⠿</span>
         <span class="account-icon-wrap"></span>
         <span class="meta"><span class="label"></span></span>
         <span class="unread" hidden></span>
         <span class="dot"></span>
         <span class="remove" title="Elimina account e sessione">×</span>`;
-      item.title = `${account.label} · ${group.name}`;
+      item.title = `${account.label} · ${group.name} — trascina per riordinare, Alt+↑/↓ da tastiera`;
       item.querySelector('.label').textContent = account.label;
       item.querySelector('.dot').style.background =
         accountColor(account) || (loaded.has(`${module.id}:${account.id}`) ? '#10b981' : '#33406b');
@@ -301,6 +357,21 @@ function renderSidebar() {
         badge.textContent = count > 99 ? '99+' : String(count);
       }
       item.addEventListener('click', () => openAccount(module.id, account.id));
+      attachAccountDrag(item, module.id, account);
+      item.addEventListener('keydown', (event) => {
+        if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        const sameService = entry.accounts.filter((a) => a.service === account.service);
+        const index = sameService.findIndex((a) => a.id === account.id);
+        const target = sameService[index + (event.key === 'ArrowUp' ? -1 : 1)];
+        if (!target) return;
+        entry.accounts = UiState.moveAccount(entry.accounts, account.id, target.id,
+          event.key === 'ArrowUp' ? 'before' : 'after');
+        save();
+        renderSidebar();
+        const moved = document.querySelector(`.account[data-account-id="${account.id}"]`);
+        if (moved) moved.focus();
+      });
       item.addEventListener('dblclick', () => openAccountDialog(module.id, account));
       item.addEventListener('contextmenu', (event) => {
         event.preventDefault();
@@ -722,20 +793,49 @@ document.addEventListener('mousedown', (event) => {
 });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeColorMenu(); });
 
-/* ---------- Add / edit account dialog ---------- */
+/* ---------- Add / edit account dialog ----------
+   The new-account form keeps a per-module draft (persisted in state):
+   switching module/session, closing with Annulla/Esc or restarting the
+   app never loses what was typed, colour included. The draft is cleared
+   only after the account is actually created. Fields the user edited
+   ("touched") are never overwritten when the service changes. */
 const accountDialog = $('account-dialog');
 let editing = null; // { moduleId, accountId } | null
+let dialogModuleId = null;
+let dialogTouched = { label: false, url: false, color: false };
 
+function dialogServiceIds(module) {
+  const ids = module.services.map((service) => service.id);
+  if (module.features.customService) ids.push('custom');
+  return ids;
+}
+function saveDialogDraft() {
+  if (editing || !dialogModuleId) return;
+  state.dialogDrafts[dialogModuleId] = {
+    service: $('field-service').value,
+    label: $('field-label').value,
+    url: $('field-url').value,
+    color: UiState.normalizeColor($('field-color').value),
+    touched: { ...dialogTouched }
+  };
+  save();
+}
 function renderDialogPalette() {
   const palette = $('dialog-palette');
   palette.innerHTML = '';
+  const current = UiState.normalizeColor($('field-color').value);
   for (const color of COLOR_PALETTE.slice(0, 8)) {
     const swatch = document.createElement('button');
     swatch.type = 'button';
-    swatch.className = 'color-swatch' + ($('field-color').value === color ? ' selected' : '');
+    swatch.className = 'color-swatch' + (current === color ? ' selected' : '');
     swatch.style.background = color;
     swatch.title = color;
-    swatch.addEventListener('click', () => { $('field-color').value = color; renderDialogPalette(); });
+    swatch.addEventListener('click', () => {
+      $('field-color').value = color;
+      dialogTouched.color = true;
+      renderDialogPalette();
+      saveDialogDraft();
+    });
     palette.appendChild(swatch);
   }
 }
@@ -756,6 +856,8 @@ function openAccountDialog(moduleId, account) {
     select.appendChild(option);
   }
   editing = account ? { moduleId, accountId: account.id } : null;
+  dialogModuleId = moduleId;
+  dialogTouched = { label: false, url: false, color: false };
   accountDialog.querySelector('h2').textContent = account ? 'Modifica account' : 'Aggiungi account';
   if (account) {
     select.value = account.service;
@@ -763,28 +865,58 @@ function openAccountDialog(moduleId, account) {
     $('field-url').value = account.url;
     $('field-color').value = accountColor(account) || '#22d3ee';
   } else {
-    syncServiceFields(module);
+    const draft = UiState.sanitizeAccountDraft(
+      state.dialogDrafts[moduleId], dialogServiceIds(module));
+    if (draft) {
+      select.value = draft.service;
+      dialogTouched = draft.touched;
+      syncServiceFields(module);
+      if (draft.touched.label || draft.label) $('field-label').value = draft.label;
+      if (draft.touched.url || draft.url) $('field-url').value = draft.url;
+      if (draft.color) $('field-color').value = draft.color;
+    } else {
+      syncServiceFields(module);
+    }
   }
   renderDialogPalette();
-  accountDialog.showModal();
+  if (!accountDialog.open) accountDialog.showModal();
 }
 
 function syncServiceFields(module) {
   const select = $('field-service');
   const service = serviceOf(module, select.value);
-  $('field-url').value = service ? service.url : '';
-  $('field-color').value = service ? service.color : '#94a3b8';
-  const count = moduleState(module.id).accounts.filter((a) => a.service === select.value).length + 1;
-  $('field-label').value = service ? `${service.name} — Account ${count}` : '';
+  if (!dialogTouched.url) $('field-url').value = service ? service.url : '';
+  if (!dialogTouched.color) $('field-color').value = service ? service.color : '#94a3b8';
+  if (!dialogTouched.label) {
+    const count = moduleState(module.id).accounts.filter((a) => a.service === select.value).length + 1;
+    $('field-label').value = service ? `${service.name} — Account ${count}` : '';
+  }
 }
 $('field-service').addEventListener('change', () => {
-  if (!editing) syncServiceFields(activeModule());
+  if (editing) return;
+  syncServiceFields(moduleById(dialogModuleId) || activeModule());
+  renderDialogPalette();
+  saveDialogDraft();
 });
+for (const [id, field] of [['field-label', 'label'], ['field-url', 'url']]) {
+  $(id).addEventListener('input', () => { dialogTouched[field] = true; saveDialogDraft(); });
+}
+for (const eventName of ['input', 'change']) {
+  $('field-color').addEventListener(eventName, () => {
+    dialogTouched.color = true;
+    renderDialogPalette();
+    saveDialogDraft();
+  });
+}
+accountDialog.addEventListener('close', () => saveDialogDraft());
 $('add-account').addEventListener('click', () => openAccountDialog(state.activeModule, null));
 
 $('account-form').addEventListener('submit', (event) => {
-  if (event.submitter && event.submitter.value !== 'save') return;
-  const moduleId = editing ? editing.moduleId : state.activeModule;
+  if (event.submitter && event.submitter.value !== 'save') {
+    saveDialogDraft(); // Annulla keeps the draft for next time
+    return;
+  }
+  const moduleId = editing ? editing.moduleId : (dialogModuleId || state.activeModule);
   const entry = moduleState(moduleId);
   const label = $('field-label').value.trim();
   const url = $('field-url').value.trim();
@@ -799,7 +931,7 @@ $('account-form').addEventListener('submit', (event) => {
       const urlChanged = account.url !== url;
       account.label = label;
       account.url = url;
-      account.color = $('field-color').value;
+      account.color = UiState.normalizeColor($('field-color').value) || account.color;
       account.service = $('field-service').value;
       if (urlChanged) {
         const viewEl = webviews.get(`${moduleId}:${account.id}`);
@@ -812,12 +944,15 @@ $('account-form').addEventListener('submit', (event) => {
       service: $('field-service').value,
       label,
       url,
-      color: $('field-color').value
+      color: UiState.normalizeColor($('field-color').value) ||
+        (serviceOf(moduleById(moduleId), $('field-service').value) || {}).color || '#94a3b8'
     };
     entry.accounts.push(account);
     entry.slots[entry.activeSlot] = account.id;
+    delete state.dialogDrafts[moduleId];
   }
   editing = null;
+  dialogModuleId = null; // dialog 'close' must not resurrect the draft
   save();
   renderAll();
 });
@@ -1197,8 +1332,10 @@ function renderAll() {
 }
 
 (async function init() {
-  coreInfo = await window.omnibus.getInfo();
-  modules = await window.omnibus.listModules();
+  [coreInfo, modules] = await Promise.all([
+    window.omnibus.getInfo(),
+    window.omnibus.listModules()
+  ]);
   for (const module of modules) ensureModuleState(module.id);
   if (!moduleById(state.activeModule)) state.activeModule = modules[0].id;
   save();

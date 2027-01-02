@@ -7,7 +7,8 @@
       "modules/**/*",
       "assets/icon.png",
       "package.json",
-      "!assets/concepts/**"
+      "!assets/concepts/**",
+      "!node_modules/**/*.map"
     ],
     "nsis": {
       "allowToChangeInstallationDirectory": true,
@@ -41,7 +42,7 @@
     "pack-module": "node scripts/pack-module.js",
     "release:win": "electron-builder --win nsis --publish always",
     "start": "electron .",
-    "test": "node --test test/modules.test.js test/identity-passkey.test.js test/backup.test.js"
+    "test": "node --test test/modules.test.js test/identity-passkey.test.js test/backup.test.js test/account-order-draft.test.js"
   },
-  "version": "0.2.1"
+  "version": "0.2.2"
 }

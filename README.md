@@ -43,6 +43,14 @@ pannello o col tasto destro sul nome (palette, colore personalizzato o
 «Rimuovi colore») ed è il colore dell'account: lo segue in qualunque casella
 e resta salvato al riavvio.
 
+Gli **account nella sidebar si riordinano trascinandoli** (v0.2.2) dentro il
+loro gruppo servizio, oppure con Alt+↑/↓ da tastiera: l'ordine resta salvato
+al cambio modulo, al riavvio e nel backup. La modale **Aggiungi account**
+mantiene la bozza per modulo (servizio, nome, URL e colore, anche
+personalizzato) se cambi sessione o la chiudi senza creare: si azzera solo
+dopo la creazione dell'account, e il colore scelto viene applicato subito a
+casella e pallino in sidebar.
+
 La **grandezza delle finestre interne** si regola trascinando i divisori tra
 le caselle: verticale nel layout a 2, a croce nel layout a 4. Le proporzioni
 si salvano per modulo e layout; doppio click sul divisore per tornare 50/50.
@@ -164,7 +172,7 @@ aggiornamenti successivi (core e moduli) arrivano da soli da GitHub.
 ```bash
 npm install
 npm start        # avvio in sviluppo
-npm test         # test moduli, identità/passkey, backup, colori/divisori
+npm test         # test moduli, identità/passkey, backup, colori/divisori, ordine/bozza
 npm run dist:win # installer Windows (artifact, senza pubblicazione)
 ```
 
